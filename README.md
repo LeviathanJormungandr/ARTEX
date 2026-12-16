@@ -399,22 +399,6 @@ first-run claim), or keep loopback and use a reverse proxy or SSH tunnel.
 
 ### Option 2: Docker (Compose checkout build or prebuilt GHCR image)
 
-Build from a checkout with Docker Compose:
-
-```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
-cp .env.example .env            # set POSTGRES_PASSWORD, optionally ANTHROPIC_API_KEY
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d
-# → http://localhost:8787
-```
-
-The two build commands are both needed: `artex-worker` and `artex-egress-proxy` are build-only
-services the runner instantiates per task, and a plain `docker compose up -d --build` skips them
-(the first task then fails with `No such image: artex-egress-proxy:local`, #900).
-
 The checkout build needs the Docker **buildx** plugin (BuildKit). Docker Desktop and
 get.docker.com include it; distro packages and Homebrew's docker CLI (Colima) may not. If
 `docker buildx version` fails, install `docker-buildx-plugin` or `docker-buildx`, or on macOS
@@ -1121,10 +1105,6 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 ---
 
 ## Development
-
-```bash
-./dev.sh    # backend(:8787) + traffic proxy(:8788) + frontend next dev(:5173) → http://localhost:5173
-```
 
 - Backend: `go run ./cmd/artex` (without `-tags embedui`, the frontend is not embedded)
 - Frontend: `cd web && npm run dev` (`/api` is reverse-proxied to the backend, with hot reload)

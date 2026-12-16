@@ -18,12 +18,12 @@ BUILD_REVISION=""
 set_env(){
   local key="$1" value="$2" tmp
   tmp="$(mktemp)"
+  chmod 600 "$tmp"
   awk -v k="$key" -v v="$value" '
     $0 ~ "^" k "=" { print k "=" v; found=1; next }
     { print }
     END { if (!found) print k "=" v }
   ' .env > "$tmp"
-  chmod --reference=.env "$tmp" 2>/dev/null || true
   mv "$tmp" .env
 }
 
@@ -313,9 +313,11 @@ install_docker(){
   ensure_docker
   ensure_buildx
   ensure_docker_engine
-  normalize_env
+  if [ -L .env ] || { [ -e .env ] && [ ! -f .env ]; }; then
+    die "the installer requires a regular file at .env"
+  fi
   if [ ! -f .env ]; then
-    cp .env.example .env 2>/dev/null || true
+    install -m 600 .env.example .env || die "could not create a private .env from .env.example"
     local pw key
     pw="$(ask 'Postgres password (press Enter to generate randomly)' "$(rand)")"
     key="$(ask 'ANTHROPIC_API_KEY (may be empty, configure later in the UI)' '')"
@@ -325,6 +327,8 @@ install_docker(){
     normalize_env
     ok ".env generated (POSTGRES_PASSWORD set)"
   else
+    chmod 600 .env || die "could not restrict .env permissions to mode 0600"
+    normalize_env
     info "reusing existing .env"
   fi
   stamp_version

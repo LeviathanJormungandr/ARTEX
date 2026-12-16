@@ -34,8 +34,10 @@ cd ARTEX
 ./install.sh
 ```
 
-Choose **1) all-Docker**. The script creates `.env`, starts the stack and prints the URL. It can
-also install Docker on supported Linux distributions.
+Choose **1) all-Docker**. The script creates `.env`, starts the stack and prints the URL. It sets
+mode `0600` on new and existing `.env` files. It expects `.env` to be a regular file.
+The script can install Docker on supported Linux distributions. Automatic Docker installation
+is unavailable on Arch Linux.
 
 Open <http://localhost:8787>. On the first visit, `/setup` asks for the one-time setup token printed
 at startup:
@@ -64,7 +66,7 @@ services the runner instantiates per task, and a plain `docker compose up -d --b
 
 Open <http://localhost:8787>, paste the setup token, then choose the console password.
 
-Check the stack:
+Check the Compose service status and the console listener:
 
 ```bash
 docker compose ps
@@ -72,8 +74,9 @@ docker compose port artex 8787
 curl -sS http://127.0.0.1:8787/api/health
 ```
 
-`/api/health` answers `{"ok":true}` without a session. `docker compose port` should show
-`127.0.0.1:8787`.
+`/api/health` answers `{"ok":true}` without a session and confirms that the HTTP server is
+responding. `/api/ready` reports PostgreSQL reachability and returns HTTP 503 when PostgreSQL
+is unavailable. With the default bind address, `docker compose port` should show `127.0.0.1:8787`.
 
 ### Docker Desktop on Windows and macOS
 
@@ -130,8 +133,8 @@ not the console afterwards.
 1. `docker compose ps` must show `postgres` and `artex` as running, not restarting.
 2. `docker compose port artex 8787` must show a mapping. If it prints nothing, you started the wrong
    Compose file or an override removed the ports.
-3. `curl -sS http://127.0.0.1:8787/api/health` on the Docker host. If it returns `{"ok":true}`, ARTEX
-   is up and the problem is networking or the browser.
+3. `curl -sS http://127.0.0.1:8787/api/health` on the Docker host. A response of `{"ok":true}`
+   confirms the HTTP server is responding. Check `/api/ready` for PostgreSQL reachability.
 4. Read the startup log: `docker compose logs --tail=120 artex`. Do not share the setup token.
 5. If the browser is not on the Docker host, see [Access from another machine](#access-from-another-machine).
 

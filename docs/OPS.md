@@ -27,7 +27,6 @@ From source (no embedded UI):
 ```bash
 go run ./cmd/artex                       # backend only, 127.0.0.1:8787
 cd web && npm run dev                    # UI on :5173, /api proxied to the backend
-# or: ./dev.sh                           # both, plus the traffic proxy on :8788
 ```
 
 The process prints one `[config] snapshot {...}` line at startup. It is the authoritative
@@ -101,7 +100,8 @@ Plan a short maintenance window for either rotation.
 
 ## 5. Diagnostics and local verification
 
-- `GET /api/health` — liveness, build version and provider health.
+- `GET /api/health` — HTTP liveness. Signed-in callers also get build and diagnostic details.
+- `GET /api/ready` — PostgreSQL reachability. Returns HTTP 503 when PostgreSQL is unavailable.
 - `GET /api/logs`, `GET /api/logs/stream` — live backend log sink; the UI shows it under
   **System → Logs**. The startup snapshot line is here too.
 - At startup the log sink allows five seconds to restore the last 100 rows.
