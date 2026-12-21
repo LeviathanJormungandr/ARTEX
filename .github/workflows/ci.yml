@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    # Include branches with slashes and leave version tags to release.yml.
     branches: ['**']
   pull_request:
   workflow_dispatch:
