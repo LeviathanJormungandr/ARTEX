@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Which areas a pull request, or a push to main, changes. Each job below runs
-  # only for its area; a manual run, and any failure of this job, run every job.
+  # Detect which areas a pull request or branch push changes. Each job runs
+  # only for its area. Manual runs and filter failures run every job.
   changes:
     runs-on: ubuntu-latest
     permissions:
