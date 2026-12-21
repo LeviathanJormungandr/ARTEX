@@ -9,6 +9,7 @@ import {
   isCompanyScopeKind,
   normalizeCompanyScopeValue,
 } from "../company-scope";
+import { isSecurityFinding } from "../finding-report";
 import type {
   Activity,
   ArchiveBatchItem,
@@ -1960,6 +1961,17 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
 
   // ── exploration ──
   if (path === "/exploration/frontier") return D.frontier;
+  if (path === "/exploration/findings/dashboard") {
+    const rows = mockFilterFindings(q).filter(isSecurityFinding);
+    return {
+      total: rows.length,
+      critical: rows.filter((f) => f.severity === "critical").length,
+      high: rows.filter((f) => f.severity === "high").length,
+      medium: rows.filter((f) => f.severity === "medium").length,
+      low: rows.filter((f) => f.severity === "low").length,
+      recent: rows.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, 8),
+    };
+  }
   if (path === "/exploration/findings/stats") {
     const vulnclasses = Array.from(new Set(mockFindings.map((f) => f.vulnclass))).sort();
     // "By task" dropdown: tasks with findings + description + count (mock task ids are strings, used directly as ids).

@@ -545,7 +545,7 @@ export interface TaskConstraint {
 // ---- Findings ----
 export type Severity = "critical" | "high" | "medium" | "low";
 
-// Vulnerability handling status: Pending / In progress / Confirmed / Resolved / Fixed / False positive / Ignored / Duplicate / Risk accepted.
+// Human triage disposition, including defects in ARTEX itself.
 export type FindingStatus =
   | "pending"
   | "in_progress"
@@ -553,6 +553,7 @@ export type FindingStatus =
   | "resolved"
   | "fixed"
   | "false_positive"
+  | "artex_defect"
   | "ignored"
   | "duplicate"
   | "risk_accepted";
@@ -636,6 +637,11 @@ export interface FindingDeepenResponse {
   state: IntentState;
   queued: boolean;
 }
+
+// Live security totals and the eight most recent summaries for the dashboard.
+export type DashboardFindings = Pick<FindingStats, "total" | "critical" | "high" | "medium" | "low"> & {
+  recent: Pick<Finding, "id" | "ts" | "severity" | "vulnclass" | "summary" | "task_description">[];
+};
 
 // FindingStats is the whole-table findings aggregate (stat cards + vulnerability type dropdown), computed server-side, unaffected by pagination.
 export interface FindingStats {

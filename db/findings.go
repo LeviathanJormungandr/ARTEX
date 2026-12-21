@@ -103,6 +103,7 @@ const (
 	FindingResolved      = "resolved"       // Resolved
 	FindingFixed         = "fixed"          // Fixed
 	FindingFalsePositive = "false_positive" // False positive
+	FindingARTEXDefect   = "artex_defect"   // Product defect, not a target vulnerability
 	FindingIgnored       = "ignored"        // Ignored
 	FindingDuplicate     = "duplicate"      // Duplicate
 	FindingRiskAccepted  = "risk_accepted"  // Risk accepted
@@ -112,8 +113,23 @@ const (
 func ValidFindingStatus(s string) bool {
 	switch s {
 	case FindingPending, FindingInProgress, FindingConfirmed, FindingResolved, FindingFixed,
-		FindingFalsePositive, FindingIgnored, FindingDuplicate, FindingRiskAccepted:
+		FindingFalsePositive, FindingARTEXDefect, FindingIgnored, FindingDuplicate, FindingRiskAccepted:
 		return true
+	}
+	return false
+}
+
+// IsARTEXDefect recognises an explicit disposition or an exact class on an
+// untriaged record. A human decision wins. Never infer this from prose.
+func IsARTEXDefect(status, class string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case FindingARTEXDefect:
+		return true
+	case "", FindingPending:
+		switch strings.ToLower(strings.TrimSpace(class)) {
+		case "artex defect", "artex-defect", "artex_defect":
+			return true
+		}
 	}
 	return false
 }
@@ -405,7 +421,7 @@ func (d *DB) ListFindingsPage(f FindingFilter, page, pageSize int) ([]*DBFinding
 }
 
 // ListFindingsFiltered returns up to limit findings matching f, newest first,
-// without the total count. The dashboard aggregates from it and needs no count.
+// without the total count. Dashboard totals use DashboardFindingsForCompany.
 func (d *DB) ListFindingsFiltered(f FindingFilter, limit int) ([]*DBFinding, error) {
 	if limit <= 0 {
 		limit = 500
@@ -711,14 +727,70 @@ type FindingTaskOption struct {
 	Count       int    `json:"count"`
 }
 
+// DashboardFindings counts all eligible live records. Only the most recent
+// eight summaries leave PostgreSQL, from the same snapshot as the counts.
+type DashboardFindings struct {
+	Total    int             `json:"total"`
+	Critical int             `json:"critical"`
+	High     int             `json:"high"`
+	Medium   int             `json:"medium"`
+	Low      int             `json:"low"`
+	Recent   json.RawMessage `json:"recent"`
+}
+
+func (d *DB) DashboardFindingsForCompany(company string) (*DashboardFindings, error) {
+	f, err := d.resolveCompany(FindingFilter{Company: company})
+	if err != nil {
+		return nil, err
+	}
+	where, args := f.where()
+	if where == "" {
+		where = " WHERE "
+	} else {
+		where += " AND "
+	}
+	args = append(args, GoalInvalidatingFindingStatuses)
+	filter := where + excludeARTEXDefectsSQL + fmt.Sprintf(" AND LOWER(BTRIM(f.status)) <> ALL($%d::text[])", len(args))
+	var stats DashboardFindings
+	err = d.QueryRow(`WITH eligible AS NOT MATERIALIZED (
+		SELECT f.id, f.created_at, f.severity FROM findings f`+filter+`
+	), latest AS (
+		SELECT id, created_at FROM eligible ORDER BY created_at DESC, id DESC LIMIT 8
+	)
+	SELECT count(*),
+		count(*) FILTER (WHERE severity='critical'),
+		count(*) FILTER (WHERE severity='high'),
+		count(*) FILTER (WHERE severity='medium'),
+		count(*) FILTER (WHERE severity='low'),
+		(SELECT COALESCE(json_agg(json_build_object(
+			'id', f.id::text, 'ts', f.created_at, 'severity', f.severity,
+			'vulnclass', f.vulnclass, 'summary', f.summary,
+			'task_description', COALESCE(t.description,'')
+		) ORDER BY f.created_at DESC, f.id DESC), '[]'::json)
+		FROM latest l JOIN findings f ON f.id=l.id LEFT JOIN tasks t ON t.id=f.task_id)
+	FROM eligible`, args...).Scan(&stats.Total, &stats.Critical, &stats.High, &stats.Medium, &stats.Low, &stats.Recent)
+	if err != nil {
+		return nil, err
+	}
+	return &stats, nil
+}
+
 // FindingStats returns whole-table counts (by severity, pending, and report
 // stage) and the sorted set of distinct vuln classes.
 func (d *DB) FindingStats() (*FindingStats, error) {
 	return d.FindingStatsForCompany("")
 }
 
+// Match IsARTEXDefect for live and archived counts. Keep the unfiltered
+// catalogue available for triage, including defect-only tasks and classes.
+const excludeARTEXDefectsSQL = `NOT (
+	LOWER(BTRIM(f.status)) = 'artex_defect' OR
+	(LOWER(BTRIM(f.status)) IN ('', 'pending') AND
+	 LOWER(BTRIM(f.vulnclass)) IN ('artex defect', 'artex-defect', 'artex_defect'))
+)`
+
 // FindingStatsForCompany is FindingStats narrowed by the Company rule of
-// FindingFilter, so the stat cards count the same findings as the list. Empty
+// FindingFilter. The cards exclude ARTEX defects from security totals. Empty
 // company = whole table. A company view leaves out archived (cold) tasks: their
 // aggregates carry no asset or company attribution.
 func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
@@ -741,7 +813,7 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 		COUNT(*) FILTER (WHERE f.severity = 'critical'),
 		COUNT(*) FILTER (WHERE f.severity = 'high'),
 		COUNT(*) FILTER (WHERE f.severity = 'medium'),
-		COUNT(*) FILTER (WHERE f.severity = 'low')`+from+where, args...).Scan(&st.Total, &st.Pending, &st.Submitted, &st.Accepted, &st.Critical, &st.High, &st.Medium, &st.Low)
+		COUNT(*) FILTER (WHERE f.severity = 'low')`+from+and+excludeARTEXDefectsSQL, args...).Scan(&st.Total, &st.Pending, &st.Submitted, &st.Accepted, &st.Critical, &st.High, &st.Medium, &st.Low)
 	if err != nil {
 		return nil, err
 	}

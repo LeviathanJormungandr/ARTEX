@@ -1039,6 +1039,7 @@
   "Fallback {n}": "Respaldo {n}",
   "Fallback settings updated": "Configuración de respaldo actualizada",
   "False positive": "Falso positivo",
+  "ARTEX defect": "Defecto de ARTEX",
   "File created: {path}": "Archivo creado: {path}",
   "File too large for online preview/editing.": "El archivo es demasiado grande para la vista previa/edición en línea.",
   "Files exceed the 512 MiB upload limit (combined size).": "Los archivos superan el límite de subida de 512 MiB (tamaño total).",

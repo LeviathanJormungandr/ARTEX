@@ -9,14 +9,20 @@ async function refreshState() {
   lines.push(`ingested: ${st.ingested} · queued: ${st.queued} · failed: ${st.failed}`);
   if (st.lastError) lines.push(st.lastError);
   $("status").textContent = lines.join("\n");
-  $("error").textContent = st.capturing ? "" : (st.lastError || "");
+  if (!st.configured && $("serverUrl").value && !secureEndpoint($("serverUrl").value)) {
+    $("error").textContent = endpointError;
+  }
 }
 
 $("save").addEventListener("click", async () => {
-  await chrome.storage.local.set({
-    serverUrl: $("serverUrl").value.trim(),
-    token: $("token").value.trim(),
-  });
+  const serverUrl = secureEndpoint($("serverUrl").value.trim());
+  const token = $("token").value.trim();
+  if (!serverUrl || !token) {
+    $("error").textContent = endpointError;
+    return;
+  }
+  await chrome.storage.local.set({ serverUrl, token });
+  $("error").textContent = "";
   $("save").textContent = "Saved ✓";
   setTimeout(() => ($("save").textContent = "Save settings"), 1200);
 });

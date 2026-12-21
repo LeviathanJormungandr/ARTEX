@@ -3,11 +3,31 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { parseFindingEvidence } from "./finding-evidence.ts";
-import { findingReportMarkdown } from "./finding-report.ts";
+import { findingReportMarkdown, isSecurityFinding } from "./finding-report.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
 const report = "## Evidence\n\n```http\nHTTP/1.1 200 OK\n```";
+
+test("dashboard and task overview count target findings separately from ARTEX defects", () => {
+  const rows = [
+    { id: 1, status: "artex_defect", severity: "critical" },
+    { id: 2, status: "pending", vulnclass: " ARTEX defect " },
+    { id: 3, vulnclass: "artex_defect" },
+    { id: 4, status: "pending", vulnclass: "ARTEX-defect" },
+    { id: 5, status: "confirmed", vulnclass: "ARTEX defect" },
+    { id: 6, status: "pending", summary: "ARTEX defect mentioned in passing" },
+    { id: 7, status: "risk_accepted" },
+    { id: 8, status: "fixed" },
+    { id: 9, status: "false_positive" },
+    { id: 10, status: "ignored" },
+    { id: 11, status: "duplicate" },
+  ];
+  assert.deepEqual(
+    rows.filter(isSecurityFinding).map((r) => r.id),
+    [5, 6, 7, 8],
+  );
+});
 
 test("evidence separates the author from PoC text and decodes escaped quotes and newlines once", () => {
   const raw = String.raw`{"by":"planner","poc":"PoC: \"April\"\nLine two\nC:\\notes"}`;

@@ -48,6 +48,8 @@ jobs:
               - '!*.md'
             web:
               - 'web/**'
+              - 'extension/**'
+              - 'scripts/test-extension-transport.mjs'
               - '.github/**'
             python:
               - '**/*.py'
@@ -256,7 +258,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # shellcheck is preinstalled on the ubuntu runners. -S warning: the scripts
       # currently have only info-level notes (intentional A && B || C chains in
-      # update.sh, an unquoted glob in backup.sh's prune), so fail on warnings.
+      # update.sh), so fail on warnings.
       - run: shellcheck -S warning install.sh update.sh start.sh build.sh scripts/backup.sh scripts/rotate-secrets.sh scripts/test-rotate-secrets.sh scripts/verify.sh reset-password.sh scripts/extract-changelog-section.sh scripts/test-extract-changelog-section.sh .github/scripts/bot.sh scripts/test-bot-context.sh scripts/test-bot-mention.sh scripts/test-start-sh.sh scripts/test-docker-sock.sh scripts/test-runner-token.sh scripts/test-verify.sh scripts/test-build-packaging.sh deploy/helm/test/check.sh deploy/helm/test/e2e-k3d.sh
       - run: bash scripts/test-verify.sh
       - run: bash scripts/test-rotate-secrets.sh
@@ -266,6 +268,8 @@ jobs:
       - run: bash scripts/test-build-packaging.sh
       - run: bash scripts/test-docker-sock.sh
       - run: bash scripts/test-runner-token.sh
+      - run: shellcheck -S warning scripts/restore.sh scripts/test-recovery.sh
+      - run: bash scripts/test-recovery.sh
       # The triage bot's repository summary must expose every top-level
       # directory; a truncated file list once made it deny that docs/ and
       # scripts/benchmark/ exist.
@@ -397,6 +401,7 @@ jobs:
       - run: npx biome ci .
       - run: npx tsc --noEmit
       - run: npm run test:polling
+      - run: node --test ../scripts/test-extension-transport.mjs
       - run: npm run test:replay
       - run: npm run test:upload
       - run: npm run test:traffic-stream

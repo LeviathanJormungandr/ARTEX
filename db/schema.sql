@@ -1264,7 +1264,7 @@ CREATE TABLE IF NOT EXISTS findings (
     worker      TEXT NOT NULL DEFAULT '',
     asset_ids   JSONB NOT NULL DEFAULT '[]',
     -- Disposition status: pending / in_progress / confirmed / resolved / fixed /
-    -- false_positive / ignored / duplicate / risk_accepted.
+    -- false_positive / artex_defect / ignored / duplicate / risk_accepted.
     -- No CHECK on the values: old databases rely on the ALTER below to add the column and a CHECK cannot be
     -- backfilled, so a server-side whitelist validates uniformly.
     status      TEXT NOT NULL DEFAULT 'pending',

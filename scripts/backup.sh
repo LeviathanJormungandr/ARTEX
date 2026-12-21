@@ -6,15 +6,15 @@
 #
 #   --with-data    also archive the bind-mounted data/ directory (worker
 #                  artifacts, evidence, skills state) as a tar.gz
-#   --keep N       number of db dumps to keep (default 14; data archives rotate
-#                  to the same count)
+#   --keep N       number of backups per type (default 14). Paired backups
+#                  and database-only backups have independent retention.
 #   --output-dir   where to write (default backups/, relative to the repo root)
 #
 # The database dump runs inside the postgres compose service, so no psql client
 # is needed on the host. Restore into an empty database:
-#   gunzip -c backups/artex-db-<ts>.sql.gz | docker compose exec -T postgres \
-#     sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+#   bash scripts/restore.sh backups/artex-db-<timestamp>.sql.gz
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/.."
 
 usage() { sed -n '2,16p' "$0" | sed -E 's/^# ?//'; }
@@ -35,23 +35,9 @@ done
 # leading zeros, which $((KEEP + 1)) would read as octal.
 case "$KEEP" in (*[!0-9]*|''|0*) echo "--keep must be a positive integer" >&2; exit 2 ;; esac
 
-# Compose reads .env for credentials; source it for the dump command too.
-if [ -f .env ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . ./.env
-  set +a
-fi
-PGUSER_NAME="${POSTGRES_USER:-artex}"
-PGDATABASE_NAME="${POSTGRES_DB:-artex}"
-
 mkdir -p "$OUTPUT_DIR"
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 DB_OUT="$OUTPUT_DIR/artex-db-$TS.sql.gz"
-if [ -e "$DB_OUT" ]; then
-  echo "refusing to overwrite $DB_OUT" >&2
-  exit 1
-fi
 
 COMPOSE_CMD=()
 detect_compose() {
@@ -70,41 +56,60 @@ detect_compose() {
 }
 detect_compose || { echo "Compose v2 ('docker compose' or standalone 'docker-compose' v2) not found" >&2; exit 1; }
 
-if ! "${COMPOSE_CMD[@]}" exec -T postgres pg_dump -U "$PGUSER_NAME" "$PGDATABASE_NAME" | gzip > "$DB_OUT"; then
-  rm -f "$DB_OUT"
+# Stage on the destination filesystem. Nothing is published until every
+# requested component passes validation. The dump is the completion marker.
+DATA_OUT="$OUTPUT_DIR/artex-data-$TS.tar.gz"
+stage="$OUTPUT_DIR/.artex-backup-$TS"
+mkdir "$stage" || { echo "backup already in progress for $TS" >&2; exit 1; }
+cleanup() {
+  if [ ! -e "$DB_OUT" ] && [ "$stage/data.tar.gz" -ef "$DATA_OUT" ]; then
+    rm -f -- "$DATA_OUT"
+  fi
+  rm -f -- "$stage/db.sql.gz" "$stage/data.tar.gz"
+  rmdir -- "$stage"
+}
+trap cleanup EXIT
+if [ -e "$DB_OUT" ] || [ -e "$DATA_OUT" ]; then
+  echo "refusing to overwrite backup $TS" >&2
+  exit 1
+fi
+if ! "${COMPOSE_CMD[@]}" exec -T postgres sh -c 'exec pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$stage/db.sql.gz"; then
   echo "pg_dump failed (is the stack running?)" >&2
   exit 1
 fi
-gzip -t "$DB_OUT"
-echo "wrote $DB_OUT ($(du -h "$DB_OUT" | cut -f1))"
-
+gzip -t "$stage/db.sql.gz"
 if [ "$WITH_DATA" -eq 1 ]; then
-  DATA_OUT="$OUTPUT_DIR/artex-data-$TS.tar.gz"
-  # data/ contains files written by the container (root); unreadable ones make
-  # tar exit 2. Fail loudly rather than ship a partial archive.
-  # Note: with docker-compose.desktop.yml, data lives in a named Docker volume
-  # rather than host ./data; back it up via:
-  #   docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data
-  # or archive the Compose project's data volume (check names with
-  # `docker compose -f docker-compose.yml -f docker-compose.desktop.yml config --volumes`):
-  #   docker run --rm -v <project>_data:/from:ro -v "$PWD/backups":/to alpine tar -czf /to/artex-data.tar.gz -C /from .
-  if ! tar -czf "$DATA_OUT" data 2>"$OUTPUT_DIR/.tar.err"; then
-    rm -f "$DATA_OUT"
-    echo "data archive failed (run as root so container-written files are readable):" >&2
-    head -5 "$OUTPUT_DIR/.tar.err" >&2
-    rm -f "$OUTPUT_DIR/.tar.err"
+  # Only the host bind mount is supported here. See docs/OPS.md for named volumes.
+  if ! tar -czf "$stage/data.tar.gz" data; then
+    echo "data archive failed; no backup published" >&2
     exit 1
   fi
-  rm -f "$OUTPUT_DIR/.tar.err"
-  echo "wrote $DATA_OUT ($(du -h "$DATA_OUT" | cut -f1))"
+  gzip -t "$stage/data.tar.gz"
+  ln "$stage/data.tar.gz" "$DATA_OUT"
 fi
+ln "$stage/db.sql.gz" "$DB_OUT"
+echo "wrote $DB_OUT"
+if [ "$WITH_DATA" -eq 1 ]; then echo "wrote $DATA_OUT"; fi
 
-prune() {
-  ls -1t "$OUTPUT_DIR"/$1 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r old; do
-    echo "pruning $old"
-    rm -f "$old"
-  done
-}
-prune 'artex-db-*.sql.gz'
-[ "$WITH_DATA" -eq 1 ] && prune 'artex-data-*.tar.gz'
-echo "backup complete ($KEEP newest kept)"
+# UTC timestamps sort chronologically. Rotate pairs together, independently
+# of DB-only runs, including backups written by earlier versions.
+shopt -s nullglob
+dumps=("$OUTPUT_DIR"/artex-db-????????T??????Z.sql.gz)
+kept=0
+for ((i=${#dumps[@]}-1; i>=0; i--)); do
+  dump=${dumps[i]}
+  stamp=${dump##*/artex-db-}
+  stamp=${stamp%.sql.gz}
+  [[ "$stamp" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || continue
+  data="$OUTPUT_DIR/artex-data-$stamp.tar.gz"
+  paired=0
+  if [ -f "$data" ]; then paired=1; fi
+  [ "$paired" -eq "$WITH_DATA" ] || continue
+  kept=$((kept + 1))
+  if [ "$kept" -gt "$KEEP" ]; then
+    echo "pruning backup $stamp"
+    rm -f -- "$dump"
+    if [ "$paired" -eq 1 ]; then rm -f -- "$data"; fi
+  fi
+done
+echo "backup complete ($KEEP newest of this type kept)"

@@ -1039,6 +1039,7 @@
   "Fallback {n}": "Repli {n}",
   "Fallback settings updated": "Paramètres de repli mis à jour",
   "False positive": "Faux positif",
+  "ARTEX defect": "Défaut d’ARTEX",
   "File created: {path}": "Fichier créé : {path}",
   "File too large for online preview/editing.": "Fichier trop volumineux pour la prévisualisation/modification en ligne.",
   "Files exceed the 512 MiB upload limit (combined size).": "Les fichiers dépassent la limite de téléversement de 512 Mio (taille cumulée).",

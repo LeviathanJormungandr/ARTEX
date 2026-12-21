@@ -246,8 +246,8 @@ worker remains confined to the intent it claimed.
   <summary>Using the traffic capture extension</summary>
 
   - Load the unpacked extension from `extension/` (Chrome/Edge: Developer Mode → Load unpacked);
-  - In the popup, set your ARTEX URL and token, then press **Start capture** on the tab you are
-    browsing;
+  - The extension requires an HTTPS endpoint with a trusted certificate, including on localhost.
+    Plain HTTP and redirects are blocked. The default HTTP panel alone cannot receive extension uploads.
   - Use the site normally; text requests/responses are batched to `POST /api/traffic/ingest`
     (authenticated). Binary bodies (images, fonts) are skipped, bodies are truncated at 256 KiB,
     batches are capped at 50 entries;
@@ -967,7 +967,9 @@ CVE and GHSA review workflow.
 ### Backups
 
 `scripts/backup.sh` dumps the Postgres database (and optionally the data directory) with
-timestamped output and rotation:
+timestamped output. The script checks both files before publishing a paired
+backup. Database-only dumps and pairs rotate independently. The destination
+must support hard links.
 
 ```bash
 scripts/backup.sh --with-data          # db dump + host data/ archive, keep 14
@@ -986,8 +988,7 @@ scripts/backup.sh --keep 7             # db only, keep 7
 With the `postgres` service running and the target database empty, restore the dump:
 
 ```bash
-gunzip -c backups/artex-db-<timestamp>.sql.gz | docker compose exec -T postgres \
-  sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+bash scripts/restore.sh backups/artex-db-YYYYMMDDTHHMMSSZ.sql.gz
 ```
 
 Stored secrets (LLM API keys, proxies and gateway custom headers, MCP env, task credentials, notification channel config,
@@ -1003,7 +1004,7 @@ when the database holds encrypted secrets and no key is available.
 Daily cron example (03:20, operator crontab):
 
 ```
-20 3 * * * cd /path/to/ARTEX && scripts/backup.sh --with-data >> backups/backup.log 2>&1
+20 3 * * * cd /path/to/ARTEX && umask 077 && mkdir -p backups && scripts/backup.sh --with-data >> backups/backup.log 2>&1
 ```
 
 ### Updating and upgrading

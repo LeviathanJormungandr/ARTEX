@@ -23,6 +23,9 @@ func TestMarkdownUsesLatestAvailableFindingStatus(t *testing.T) {
 		wantIncluded bool
 	}{
 		{"marked false positive during report read", db.FindingConfirmed, db.FindingFalsePositive, true, false},
+		{"ARTEX defect during report read", db.FindingConfirmed, db.FindingARTEXDefect, true, false},
+		{"legacy defect", db.FindingARTEXDefect, "", false, false},
+		{"corrected defect", db.FindingARTEXDefect, db.FindingConfirmed, true, true},
 		{"marked duplicate during report read", db.FindingConfirmed, db.FindingDuplicate, true, false},
 		{"ignored during report read", db.FindingConfirmed, db.FindingIgnored, true, false},
 		{"reopened during report read", db.FindingFalsePositive, db.FindingConfirmed, true, true},

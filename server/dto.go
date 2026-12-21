@@ -387,7 +387,7 @@ type FindingDTO struct {
 	VulnClass   string `json:"vulnclass"`
 	Name        string `json:"name"`         // vulnerability name; auto-derived from summary or vulnclass when blank
 	Severity    string `json:"severity"`     // critical | high | medium | low
-	Status      string `json:"status"`       // pending | in_progress | confirmed | resolved | fixed | false_positive | ignored | duplicate | risk_accepted
+	Status      string `json:"status"`       // See db.ValidFindingStatus.
 	ReportState string `json:"report_state"` // none | submitted | accepted | rejected | duplicate; workflow stage, not a triage verdict
 	Summary     string `json:"summary"`
 	Evidence    string `json:"evidence"`
@@ -445,6 +445,7 @@ func assetLabel(a *db.Asset) string {
 // (agent/tools.go addFinding): {vulnclass, severity, summary, evidence:{by,poc}}.
 type findingPayload struct {
 	VulnClass string          `json:"vulnclass"`
+	Status    string          `json:"status"`
 	Name      string          `json:"name"`
 	Title     string          `json:"title"`
 	Severity  string          `json:"severity"`
@@ -460,12 +461,16 @@ func findingDTO(n *db.Node) FindingDTO {
 		name = strings.TrimSpace(p.Title)
 	}
 	name = db.ResolveFindingName(name, p.Summary, p.VulnClass)
+	status := strings.ToLower(strings.TrimSpace(p.Status))
+	if !db.ValidFindingStatus(status) {
+		status = db.FindingPending
+	}
 	d := FindingDTO{
 		ID:        i64s(n.ID),
 		VulnClass: p.VulnClass,
 		Name:      name,
 		Severity:  p.Severity,
-		Status:    db.FindingPending,
+		Status:    status,
 		Summary:   p.Summary,
 		Evidence:  rawString(p.Evidence),
 		TS:        rfc3339(n.CreatedAt),
@@ -481,7 +486,7 @@ func findingDTO(n *db.Node) FindingDTO {
 // the owning task's id/description so the global findings page can group across tasks.
 // meta maps node id → the standalone findings row (id + status + asset ids), so the
 // per-task view shows the same triage state and anchored assets as the global page;
-// nodes with no row keep the 'pending' default and no finding_id (not editable).
+// nodes with no row keep their payload status and no finding_id (not editable).
 // assets pre-resolves the anchored asset rows for label rendering.
 func findingDTOsForTask(t *Task, in []*db.Node, meta map[int64]db.FindingMeta, assets map[int64]*db.Asset) []FindingDTO {
 	return findingDTOsForOwner(t.ID, t.Description, in, meta, assets)
@@ -495,7 +500,9 @@ func findingDTOsForOwner(taskID, description string, in []*db.Node, meta map[int
 		d.TaskDescription = description
 		if m, ok := meta[n.ID]; ok {
 			d.FindingID = i64s(m.ID)
-			d.Status = m.Status
+			if strings.TrimSpace(m.Status) != "" {
+				d.Status = m.Status
+			}
 			d.TrafficCount = m.TrafficCount
 			d.Assets = findingAssetDTOs(m.AssetIDs, assets)
 		}

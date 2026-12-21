@@ -38,6 +38,7 @@ import type {
   CoverageGraphData,
   CoverageProfile,
   DailyTokenBucket,
+  DashboardFindings,
   DeleteTaskOptions,
   DeleteTaskResult,
   Edge,
@@ -820,6 +821,10 @@ export const api = {
   // findings and their ancestors, nodes carrying subtree aggregate counts. Not paginated — the tree is a navigation structure, fetched in one go.
   findingAssetTree: (q: Omit<FindingQuery, "page" | "pageSize">) =>
     get<FindingAssetTree>(`/exploration/findings/asset-tree?${findingFilterParams(q).toString()}`),
+  dashboardFindings: (company?: string) =>
+    get<DashboardFindings>(
+      `/exploration/findings/dashboard${company ? `?company=${encodeURIComponent(company)}` : ""}`,
+    ),
   findingStats: (company?: string) =>
     get<FindingStats>(`/exploration/findings/stats${company ? `?company=${encodeURIComponent(company)}` : ""}`),
   // exportFindings triggers the findings page export and downloads the file. scope=selected
@@ -974,10 +979,7 @@ export const api = {
       total: r.total,
     })),
   tokenDaily: (days = 30) => get<DailyTokenBucket[]>(`/tokens/daily?days=${days}`).then(arr),
-  conversationTokens: () =>
-    get<ConvTokenSummary[]>("/tokens/conversations")
-      .then(arr)
-      .catch(() => [] as ConvTokenSummary[]),
+  conversationTokens: () => get<ConvTokenSummary[]>("/tokens/conversations").then(arr),
   explorationGraph: (task?: string) => get<{ nodes: TaskNode[]; edges: Edge[] }>(`/exploration/graph${tq(task)}`),
   // Broadcast board: exploration nodes paginated by creation order on the server (newest first by default).
   explorationNodes: (task: string, query: ExplorationNodeQuery = {}) => {

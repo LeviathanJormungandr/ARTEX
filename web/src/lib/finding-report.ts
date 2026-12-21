@@ -1,6 +1,21 @@
 import { t } from "@/i18n";
 import type { Finding } from "@/lib/types";
 
+// Match the task report's triage rules, including untriaged legacy classes.
+export function isSecurityFinding(finding: Pick<Finding, "status" | "vulnclass">): boolean {
+  switch (finding.status?.trim().toLowerCase() || "pending") {
+    case "artex_defect":
+    case "false_positive":
+    case "duplicate":
+    case "ignored":
+      return false;
+    case "pending":
+      return !/^artex[ _-]defect$/i.test(finding.vulnclass?.trim() ?? "");
+    default:
+      return true;
+  }
+}
+
 export function findingReportMarkdown(finding: Pick<Finding, "report" | "traffic_count" | "report_stale">): string {
   if (!finding.report?.trim()) return "";
 

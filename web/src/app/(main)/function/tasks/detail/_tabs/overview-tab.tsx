@@ -39,6 +39,7 @@ import {
   isSameFrontierKey,
   MAX_WAIVER_REASON_LEN,
 } from "@/lib/coverage-frontier";
+import { isSecurityFinding } from "@/lib/finding-report";
 import { formatBytes, formatShortDateTime, formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import { queryKeys } from "@/lib/query/keys";
@@ -426,7 +427,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const running = intents.filter((i) => i.state === "running");
   const open = intents.filter((i) => i.state === "open");
   const blocked = intents.filter((i) => i.state === "blocked");
-  const taskFindings = findings.filter((f) => f.task_id === taskId);
+  const taskFindings = findings.filter((f) => f.task_id === taskId && isSecurityFinding(f));
   const goalsPct = task?.goals_total ? Math.round(((task.goals_met ?? 0) / task.goals_total) * 100) : 0;
   const frontierPct = frontier ? frontierProgressPct(frontier) : null;
   const submitFrontierWaive = async () => {

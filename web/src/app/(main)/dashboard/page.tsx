@@ -4,6 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
+import { useQuery } from "@tanstack/react-query";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
@@ -16,20 +17,20 @@ import {
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
+import { usePendingApprovals } from "@/components/pending-approvals";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { t } from "@/i18n";
-import { api } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
-import { setVisibleInterval } from "@/lib/polling";
 import type { Activity } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompany } from "@/stores/company/company-store";
 
 import { dashboardPageReducer, initialDashboardPageState } from "./_state/dashboard-page.reducer";
+import { dashboardQueries } from "./_state/dashboard-queries";
 
 // ── chart constants ───────────────────────────────────────────────────────────
 
@@ -117,127 +118,25 @@ export default function DashboardPage() {
   // The sidebar's company switcher narrows the finding-derived panels to that
   // company (server-side `company` filter). Undefined means all companies.
   const company = useActiveCompany();
-  const [state, dispatch] = React.useReducer(dashboardPageReducer, initialDashboardPageState);
-  const { tasks, live, system, tokenView } = state;
-  const { findings, stats, settings, pending, activity, convTokens } = live;
-  const { traffic, assetCounts, tools, llmProfiles, usageStats } = system;
+  const [tokenView, dispatch] = React.useReducer(dashboardPageReducer, initialDashboardPageState);
   const { version: tokenVersion, tab: tokenTab, days: tokenDays } = tokenView;
+  const pending = usePendingApprovals();
 
-  // The task list is the most expensive dashboard source. Poll it independently
-  // so a large history cannot hold back every other dashboard panel.
-  React.useEffect(() => {
-    let alive = true;
-    let loading = false;
-    let signature = "";
-    const load = async () => {
-      if (loading) return;
-      loading = true;
-      try {
-        const tr = await api.tasks();
-        if (!alive) return;
-        const nextSignature = JSON.stringify(tr.tasks);
-        if (nextSignature !== signature) {
-          signature = nextSignature;
-          dispatch({ type: "tasksLoaded", tasks: tr.tasks });
-        }
-      } catch {
-        /* transient errors — next poll retries */
-      } finally {
-        loading = false;
-      }
-    };
-    void load();
-    const stopPolling = setVisibleInterval(load, 5000);
-    return () => {
-      alive = false;
-      stopPolling();
-    };
-  }, []);
-
-  // The remaining fast sources stay batched so one poll causes a single render.
-  React.useEffect(() => {
-    let alive = true;
-    let loading = false;
-    const load = async () => {
-      if (loading) return;
-      loading = true;
-      try {
-        const [findings, stats, settings, pending, activity, tokens, conversationTokens] = await Promise.all([
-          api.findings(undefined, company),
-          api.stats(),
-          api.settings(),
-          api.interceptPending(),
-          api.activity(undefined, { limit: 30 }),
-          api.tokenStats(),
-          api.conversationTokens(),
-        ]);
-        if (!alive) return;
-        dispatch({
-          type: "liveLoaded",
-          live: {
-            findings,
-            stats,
-            settings,
-            pending,
-            activity: activity.items,
-            tokens: tokens.total ?? null,
-            convTokens: conversationTokens,
-          },
-        });
-      } catch {
-        // Preserve stale data and retry on the next interval.
-      } finally {
-        loading = false;
-      }
-    };
-    void load();
-    const stopPolling = setVisibleInterval(load, 5000);
-    return () => {
-      alive = false;
-      stopPolling();
-    };
-  }, [company]);
-
-  // slow poll: traffic, assets, system-static (every 15s)
-  React.useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const [traf, counts, agentList, mcpList, skillList, toolList, profileList, usage] = await Promise.all([
-          api.traffic(0, 50),
-          api.assetCounts(),
-          api.agents(),
-          api.mcpServers(),
-          api.skills(),
-          api.tools(),
-          api.llmProfiles(),
-          api.usageStats(365),
-        ]);
-        if (!alive) return;
-        dispatch({
-          type: "systemLoaded",
-          system: {
-            traffic: traf.exchanges ?? [],
-            assetCounts: counts ?? {},
-            agents: agentList,
-            mcpServers: mcpList,
-            skills: skillList,
-            tools: toolList,
-            llmProfiles: profileList,
-            usageStats: usage,
-          },
-        });
-      } catch {
-        /* transient errors */
-      }
-    };
-    void load();
-    const stopPolling = setVisibleInterval(load, 15000);
-    return () => {
-      alive = false;
-      stopPolling();
-    };
-  }, []);
+  // Separate queries retain their last good values independently. React Query
+  // shares unchanged subtrees so derived panels keep their memoised inputs.
+  const queries = dashboardQueries(company);
+  const { data: tasks = [] } = useQuery(queries.tasks);
+  const { data: findingsBySev } = useQuery(queries.findings);
+  const { data: stats } = useQuery(queries.stats);
+  const { data: settings } = useQuery(queries.settings);
+  const { data: activity = [] } = useQuery(queries.activity);
+  const { data: convTokens = [] } = useQuery(queries.conversations);
+  const { data: traffic = [] } = useQuery(queries.traffic);
+  const { data: assetCounts = {} } = useQuery(queries.assets);
+  const { data: tools = [] } = useQuery(queries.tools);
+  const { data: llmProfiles = [] } = useQuery(queries.profiles);
+  const { data: usageStats } = useQuery(queries.usage);
+  const recentFindings = findingsBySev?.recent ?? [];
 
   // ── derived ───────────────────────────────────────────────────────────────
 
@@ -247,25 +146,12 @@ export default function DashboardPage() {
     return m;
   }, [tasks]);
 
-  const findingsBySev = React.useMemo(() => {
-    const m = { critical: 0, high: 0, medium: 0, low: 0 };
-    for (const f of findings) {
-      if (f.severity in m) m[f.severity as keyof typeof m]++;
-    }
-    return m;
-  }, [findings]);
-
   const sortedTasks = React.useMemo(
     () =>
       [...tasks]
         .sort((a, b) => (b.last_activity_unix ?? b.created_unix ?? 0) - (a.last_activity_unix ?? a.created_unix ?? 0))
         .slice(0, 5),
     [tasks],
-  );
-
-  const recentFindings = React.useMemo(
-    () => [...findings].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, 8),
-    [findings],
   );
 
   const recentActivity = React.useMemo(
@@ -512,13 +398,13 @@ export default function DashboardPage() {
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <BugIcon className="size-3" /> {t("Confirmed findings")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
+            <div className="text-2xl font-semibold tabular-nums">{findingsBySev?.total ?? "—"}</div>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-rose-500">{t("Critical {count}", { count: findingsBySev.critical })}</span>
-            <span className="text-red-400">{t("High {count}", { count: findingsBySev.high })}</span>
-            <span className="text-amber-400">{t("Medium {count}", { count: findingsBySev.medium })}</span>
-            <span className="text-slate-400">{t("Low {count}", { count: findingsBySev.low })}</span>
+            <span className="text-rose-500">{t("Critical {count}", { count: findingsBySev?.critical ?? 0 })}</span>
+            <span className="text-red-400">{t("High {count}", { count: findingsBySev?.high ?? 0 })}</span>
+            <span className="text-amber-400">{t("Medium {count}", { count: findingsBySev?.medium ?? 0 })}</span>
+            <span className="text-slate-400">{t("Low {count}", { count: findingsBySev?.low ?? 0 })}</span>
           </CardContent>
         </Card>
 

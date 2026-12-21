@@ -1039,6 +1039,7 @@
   "Fallback {n}": "备用模型 {n}",
   "Fallback settings updated": "已更新兜底设置",
   "False positive": "误报",
+  "ARTEX defect": "ARTEX 缺陷",
   "File created: {path}": "已创建文件：{path}",
   "File too large for online preview/editing.": "文件过大，不支持在线预览/编辑。",
   "Files exceed the 512 MiB upload limit (combined size).": "文件总大小超过 512 MiB 上传限制。",

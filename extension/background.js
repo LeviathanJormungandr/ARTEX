@@ -7,6 +7,8 @@
 // deliberately in-memory — a browser restart drops unsent entries, which is
 // the acceptable failure mode for a manual capture session.
 
+importScripts("endpoint.js");
+
 const FLUSH_AT = 10; // entries per batch
 // JavaScript string length, in UTF-16 code units, not bytes. The server
 // ingest cap is 256 KiB of bytes and remains the backstop.
@@ -37,7 +39,7 @@ async function saveState() {
 
 async function getConfig() {
   const { serverUrl = "", token = "" } = await chrome.storage.local.get(["serverUrl", "token"]);
-  return { serverUrl: serverUrl.replace(/\/+$/, ""), token };
+  return { serverUrl: secureEndpoint(serverUrl), token };
 }
 
 async function getActiveTabId() {
@@ -49,7 +51,7 @@ async function start() {
   if (session.capturing) return { ok: true };
   const { serverUrl, token } = await getConfig();
   if (!serverUrl || !token) {
-    return { ok: false, error: "Set the ARTEX URL and token first." };
+    return { ok: false, error: endpointError };
   }
   const tabId = await getActiveTabId();
   if (tabId == null) return { ok: false, error: "No active tab." };
@@ -141,7 +143,7 @@ async function flush() {
   if (session.queue.length === 0) return;
   const { serverUrl, token } = await getConfig();
   if (!serverUrl || !token) {
-    session.lastError = "missing server URL or token";
+    session.lastError = endpointError;
     await saveState();
     return;
   }
@@ -149,6 +151,7 @@ async function flush() {
   try {
     const res = await fetch(`${serverUrl}/api/traffic/ingest`, {
       method: "POST",
+      redirect: "error",
       headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ exchanges: batch }),
     });

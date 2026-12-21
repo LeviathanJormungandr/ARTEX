@@ -72,6 +72,7 @@ const finding: Record<string, StatusMeta> = {
   resolved: { label: t("Resolved"), tone: "green" },
   fixed: { label: t("Fixed"), tone: "green" },
   false_positive: { label: t("False positive"), tone: "slate" },
+  artex_defect: { label: t("ARTEX defect"), tone: "neutral" },
   ignored: { label: t("Ignored"), tone: "neutral" },
   duplicate: { label: t("Duplicate"), tone: "neutral" },
   risk_accepted: { label: t("Risk accepted"), tone: "violet" },

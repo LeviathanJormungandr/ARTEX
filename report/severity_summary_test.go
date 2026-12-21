@@ -38,6 +38,38 @@ func TestFindingsMarkdownSeveritySummaryAccountsForEveryFinding(t *testing.T) {
 	}
 }
 
+func TestARTEXDefectsSeparateFromSecurityTotals(t *testing.T) {
+	if !db.ValidFindingStatus(db.FindingARTEXDefect) || !db.FindingStatusInvalidatesGoal(db.FindingARTEXDefect) {
+		t.Fatal("ARTEX defect must be an accepted non-security disposition")
+	}
+	defect := &db.DBFinding{ID: 1, Name: "Panel defect", Status: db.FindingARTEXDefect, Severity: "critical"}
+	legacy := &db.DBFinding{ID: 2, Name: "Old defect", Status: db.FindingPending, VulnClass: " ARTEX defect ", Severity: "high"}
+	target := &db.DBFinding{ID: 3, Name: "Target", Status: db.FindingConfirmed, VulnClass: "artex_defect", Severity: "low"}
+	now := time.Unix(1, 0)
+	md := FindingsMarkdown([]*db.DBFinding{defect, legacy, target}, now)
+	main, appendix, ok := strings.Cut(md, "## ARTEX defects\n")
+	if !ok || !strings.Contains(appendix, defect.Name) || !strings.Contains(appendix, legacy.Name) ||
+		strings.Contains(main, defect.Name) || strings.Contains(main, legacy.Name) {
+		t.Fatalf("defects should appear only in the separate export section:\n%s", md)
+	}
+	for _, want := range []string{"**Total findings**: 1", "ARTEX defects excluded: 2", "| Critical | 0 |", "| High | 0 |", "| Low | 1 |", "[LOW] Target"} {
+		if !strings.Contains(main, want) {
+			t.Errorf("missing %q:\n%s", want, md)
+		}
+	}
+	if single := SingleFindingMarkdown(defect, now); !strings.HasPrefix(single, "# ARTEX defect: Panel defect") {
+		t.Errorf("incorrect standalone heading: %s", single)
+	}
+	task := Markdown(Input{Findings: []*db.Node{
+		{ID: 1, Payload: []byte(`{"vulnclass":"ARTEX-defect","name":"Panel defect","severity":"critical"}`)},
+		{ID: 2, Payload: []byte(`{"vulnclass":"artex_defect","status":"pending","name":"Old defect"}`)},
+	}})
+	if !strings.Contains(task, "Confirmed findings: **0**") || !strings.Contains(task, "ARTEX defects excluded: 2") ||
+		strings.Contains(task, "Panel defect") || strings.Contains(task, "Old defect") {
+		t.Fatalf("defect-only task report:\n%s", task)
+	}
+}
+
 func TestFindingsMarkdownKnownSeveritySummaryKeepsExistingRows(t *testing.T) {
 	findings := []*db.DBFinding{}
 	for i, severity := range []string{"critical", "high", "medium", "low"} {

@@ -38,7 +38,15 @@ func findingTitle(f *db.DBFinding) string {
 
 // FindingsMarkdown includes the entire selection, including its triage decisions.
 func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
-	items := append([]*db.DBFinding(nil), fs...)
+	items := make([]*db.DBFinding, 0, len(fs))
+	var defects []*db.DBFinding
+	for _, f := range fs {
+		if db.IsARTEXDefect(f.Status, f.VulnClass) {
+			defects = append(defects, f)
+		} else {
+			items = append(items, f)
+		}
+	}
 	sortFindingsForExport(items)
 
 	var b strings.Builder
@@ -46,6 +54,9 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", reportTime(generatedAt))
 	b.WriteString("## Summary\n\n")
 	fmt.Fprintf(&b, "- **Total findings**: %d\n\n", len(items))
+	if len(defects) > 0 {
+		fmt.Fprintf(&b, "- ARTEX defects excluded: %d\n\n", len(defects))
+	}
 	var counts findingCounts
 	for _, f := range items {
 		counts.add(f.Severity, qualityFromDBFinding(f))
@@ -53,11 +64,10 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 	counts.writeSummary(&b)
 
 	if len(items) == 0 {
-		b.WriteString("_No matching vulnerabilities._\n")
-		return b.String()
+		b.WriteString("_No matching vulnerabilities._\n\n")
+	} else {
+		b.WriteString("## Findings\n\n")
 	}
-
-	b.WriteString("## Findings\n\n")
 	for i, f := range items {
 		if i > 0 {
 			b.WriteString("---\n\n")
@@ -65,13 +75,24 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 		fmt.Fprintf(&b, "### %d. %s\n\n", i+1, findingHeading(f.Severity, findingTitle(f)))
 		writeExportDetails(&b, f, nil)
 	}
+	if len(defects) > 0 {
+		b.WriteString("## ARTEX defects\n\n")
+		for i, f := range defects {
+			fmt.Fprintf(&b, "### %d. %s\n\n", i+1, findingTitle(f))
+			writeExportDetails(&b, f, nil)
+		}
+	}
 	return b.String()
 }
 
 // SingleFindingMarkdown renders one Markdown document for a ZIP archive.
 func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n", findingHeading(f.Severity, findingTitle(f)))
+	if db.IsARTEXDefect(f.Status, f.VulnClass) {
+		fmt.Fprintf(&b, "# ARTEX defect: %s\n\n", findingTitle(f))
+	} else {
+		fmt.Fprintf(&b, "# %s\n\n", findingHeading(f.Severity, findingTitle(f)))
+	}
 	writeExportDetails(&b, f, &generatedAt)
 	return b.String()
 }

@@ -26,6 +26,22 @@ func TestFindingDTOReasoningFields(t *testing.T) {
 	}
 }
 
+func TestFindingDTODefectTriage(t *testing.T) {
+	nodes := []*db.Node{
+		{ID: 1, Payload: json.RawMessage(`{"status":"artex_defect"}`)},
+		{ID: 2, Payload: json.RawMessage(`{"status":"artex_defect"}`)},
+		{ID: 3, Payload: json.RawMessage(`{"status":"confirmed"}`)},
+	}
+	rows := map[int64]db.FindingMeta{
+		2: {ID: 12, Status: db.FindingConfirmed},
+		3: {ID: 13, Status: db.FindingARTEXDefect},
+	}
+	got := findingDTOsForOwner("7", "", nodes, rows, nil)
+	if len(got) != 3 || got[0].Status != db.FindingARTEXDefect || got[1].Status != db.FindingConfirmed || got[2].Status != db.FindingARTEXDefect {
+		t.Fatalf("task overview lost the latest triage disposition: %+v", got)
+	}
+}
+
 func TestFindingDTOReportState(t *testing.T) {
 	raw, _ := json.Marshal(findingFromDB(&db.DBFinding{ID: 1}, nil))
 	if !strings.Contains(string(raw), `"report_state":"none"`) {

@@ -62,11 +62,16 @@ scripts/backup.sh                       # database dump only, 14 rotations
 scripts/backup.sh --with-data --keep 30 # also archive the data/ bind mount
 ```
 
-The dump runs inside the `postgres` compose service, so no host `psql` is needed. Restore into an empty database:
+Database-only and paired backups rotate independently. Each pair shares a UTC
+timestamp. The destination must support hard links. For Docker Desktop named
+volumes, use the separate volume backup procedure in the [README](../README.md#backups).
+
+Restore into an empty database. The helper checks gzip integrity first and runs
+`psql` inside the Compose service in one transaction. A SQL error stops the
+restore and rolls it back. Treat any non-zero exit as a failed restore.
 
 ```bash
-gunzip -c backups/artex-db-<ts>.sql.gz | docker compose exec -T postgres \
-  sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+bash scripts/restore.sh backups/artex-db-YYYYMMDDTHHMMSSZ.sql.gz
 ```
 
 Back up the key directory as well: without it, JWTs cannot be verified and sealed

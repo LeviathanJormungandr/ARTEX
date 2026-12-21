@@ -81,8 +81,6 @@ json_str(){
   s="${s//$'\t'/\\t}"; s="${s//$'\r'/\\r}"
   printf '"%s"' "$s"
 }
-# sed_repl escapes $1 for the replacement side of s|...|...|: \, | and &.
-sed_repl(){ printf '%s' "$1" | sed 's/[\\|&]/\\&/g'; }
 
 # ── docker / compose environment check / auto-install ─────────
 COMPOSE_CMD=()
@@ -308,29 +306,58 @@ ensure_docker_engine(){
   resolve_docker_sock
 }
 
+# Never expose the sample password at .env, even if a prompt is interrupted.
+prepare_docker_env() (
+  umask 077
+  if [ -L .env ] || { [ -e .env ] && [ ! -f .env ]; }; then
+    die "the installer requires a regular file at .env"
+  fi
+  local sample pw key tmp line
+  sample="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env.example | tr -d '\r')"
+  [ -n "$sample" ] || die "missing database password template"
+  if [ -f .env ]; then
+    chmod 600 .env || die "could not restrict .env permissions to mode 0600"
+    normalize_env
+    # Reject an interrupted install from an earlier version. Never silently
+    # rotate an existing database password, which could lock out the owner.
+    awk -v sample="$sample" '
+      /^[[:space:]]*(export[[:space:]]+)?POSTGRES_PASSWORD[[:space:]]*=/ {
+        sub(/^[^=]*=[[:space:]]*/, "")
+        sub(/[[:space:]]+#.*$/, "")
+        gsub(/^[\047"]|[\047"[:space:]]+$/, "")
+        if ($0 == sample || $0 == "") exit 1
+      }
+    ' .env || die "replace the sample or empty POSTGRES_PASSWORD in .env before continuing"
+    info "reusing existing .env"
+    return
+  fi
+  IFS= read -rs -p 'Postgres password (press Enter to generate randomly): ' pw || die "setup cancelled"
+  printf '\n'
+  [ -n "$pw" ] || pw="$(rand)"
+  [ -n "$pw" ] && [ "$pw" != "$sample" ] || die "choose a non-sample database password"
+  IFS= read -rs -p 'ANTHROPIC_API_KEY (optional): ' key || die "setup cancelled"
+  printf '\n'
+  tmp="$(mktemp ./.env.install.XXXXXX)"
+  trap 'rm -f "$tmp"' EXIT
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in
+      POSTGRES_PASSWORD=*) printf 'POSTGRES_PASSWORD=%s\n' "$pw" ;;
+      ANTHROPIC_API_KEY=*) printf 'ANTHROPIC_API_KEY=%s\n' "$key" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done < .env.example > "$tmp"
+  chmod 600 "$tmp"
+  ln "$tmp" .env || die "could not publish .env without overwriting another file"
+  ok ".env generated (POSTGRES_PASSWORD set)"
+)
+
 # ── 1) All-Docker ───────────────────────────────
 install_docker(){
   ensure_docker
   ensure_buildx
   ensure_docker_engine
-  if [ -L .env ] || { [ -e .env ] && [ ! -f .env ]; }; then
-    die "the installer requires a regular file at .env"
-  fi
-  if [ ! -f .env ]; then
-    install -m 600 .env.example .env || die "could not create a private .env from .env.example"
-    local pw key
-    pw="$(ask 'Postgres password (press Enter to generate randomly)' "$(rand)")"
-    key="$(ask 'ANTHROPIC_API_KEY (may be empty, configure later in the UI)' '')"
-    sed -i.bak "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(sed_repl "$pw")|" .env
-    sed -i.bak "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=$(sed_repl "$key")|" .env
-    rm -f .env.bak
-    normalize_env
-    ok ".env generated (POSTGRES_PASSWORD set)"
-  else
-    chmod 600 .env || die "could not restrict .env permissions to mode 0600"
-    normalize_env
-    info "reusing existing .env"
-  fi
+  prepare_docker_env
   stamp_version
   ensure_runner_token
   persist_docker_sock

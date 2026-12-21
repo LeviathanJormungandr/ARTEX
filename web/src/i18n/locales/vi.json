@@ -1039,6 +1039,7 @@
   "Fallback {n}": "Dự phòng {n}",
   "Fallback settings updated": "Đã cập nhật cài đặt dự phòng",
   "False positive": "Dương tính giả",
+  "ARTEX defect": "Lỗi ARTEX",
   "File created: {path}": "Đã tạo tệp: {path}",
   "File too large for online preview/editing.": "Tệp quá lớn để xem trước/chỉnh sửa trực tuyến.",
   "Files exceed the 512 MiB upload limit (combined size).": "Các tệp vượt giới hạn tải lên 512 MiB (tổng kích thước).",

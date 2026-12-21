@@ -59,6 +59,7 @@ export const FINDING_STATUSES: FindingStatus[] = [
   "resolved",
   "fixed",
   "false_positive",
+  "artex_defect",
   "ignored",
   "duplicate",
   "risk_accepted",

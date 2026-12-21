@@ -4,7 +4,8 @@
   "version": "1.0.0",
   "description": "Capture the current tab's network traffic into your local ARTEX instance, so operator-driven authenticated browsing becomes agent-visible evidence.",
   "permissions": ["debugger", "storage", "tabs"],
-  "host_permissions": ["<all_urls>"],
+  "host_permissions": ["https://*/*"],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'; connect-src https:" },
   "background": { "service_worker": "background.js" },
   "action": { "default_popup": "popup.html", "default_title": "ARTEX Traffic Capture" }
 }

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -391,6 +392,46 @@ func TestFindingCompanyScopeFilter(t *testing.T) {
 	}
 	if st.Total != 3 || st.High != 3 || len(st.Tasks) != 1 || st.Tasks[0].ID != taskB {
 		t.Fatalf("stats under B: want 3 high findings of task %d, got %+v", taskB, st)
+	}
+	// Product defects stay searchable but do not inflate the company's cards.
+	add(taskB, "ARTEX defect", nil)
+	id, err := d.AddFinding(taskB, 0, "panel", "Panel issue", "critical", "s", "e", "w", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SetFindingStatus(id, FindingARTEXDefect); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := d.FindingStatsForCompany(idB); err != nil || st.Total != 3 || st.High != 3 || st.Critical != 0 {
+		t.Fatalf("defects changed security counts: %+v err=%v", st, err)
+	}
+	if _, n, err := d.ListFindingsPage(FindingFilter{Company: idB, Status: FindingARTEXDefect}, 1, 10); err != nil || n != 1 {
+		t.Fatalf("expected one explicitly triaged defect, got %d err=%v", n, err)
+	}
+	// The dashboard counts every eligible row but transfers only eight previews.
+	if _, err := d.Exec(`INSERT INTO findings(task_id, name, severity, summary, status)
+		SELECT $1, 'dashboard', 'low', i::text, 'confirmed' FROM generate_series(1, 510) AS i`, taskB); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{FindingFalsePositive, FindingDuplicate, FindingIgnored} {
+		if _, err := d.Exec(`INSERT INTO findings(task_id, severity, status) VALUES ($1,'critical',$2)`, taskB, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dash, err := d.DashboardFindingsForCompany(idB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recent []struct{ Summary string }
+	if err := json.Unmarshal(dash.Recent, &recent); err != nil {
+		t.Fatal(err)
+	}
+	if dash.Total != 513 || dash.High != 3 || dash.Low != 510 || dash.Critical != 0 ||
+		len(recent) != 8 || recent[0].Summary != "510" || recent[7].Summary != "503" {
+		t.Fatalf("incorrect dashboard aggregates or recent order: %+v %v", dash, recent)
+	}
+	if empty, err := d.DashboardFindingsForCompany("999000444"); err != nil || empty.Total != 0 || string(empty.Recent) != "[]" {
+		t.Fatalf("expected empty dashboard for unknown company: %+v err=%v", empty, err)
 	}
 	if st, err := d.FindingStatsForCompany("999000444"); err != nil || st.Total != 0 {
 		t.Fatalf("stats under a nonexistent company: want 0, got %+v err=%v", st, err)

@@ -566,6 +566,7 @@ func (d *DB) SetFindingStatusesWithNotify(ctx context.Context, ids []int64, stat
 // never reopen one.
 var GoalInvalidatingFindingStatuses = []string{
 	FindingFalsePositive,
+	FindingARTEXDefect,
 	FindingDuplicate,
 	FindingIgnored,
 }

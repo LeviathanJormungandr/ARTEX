@@ -151,12 +151,10 @@ func Markdown(in Input) string {
 	fmt.Fprintf(&b, "- **Task goal**: %s\n", nz(in.Goal, "(unspecified)"))
 	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", reportTime(in.GeneratedAt))
 
-	// A finding triaged as false positive, duplicate or ignored is not a
-	// vulnerability of this task (the same rule as findings_total and goal
-	// proof), so the deliverable neither counts nor lists it.
+	// Keep product defects separate from rejected target findings.
 	fs := make([]findingView, 0, len(in.Findings))
 	var counts findingCounts
-	excluded := 0
+	excluded, defects := 0, 0
 	for _, n := range in.Findings {
 		v := parseFinding(n)
 		v.Q = qualityFromRows(n.ID, in.Quality)
@@ -164,6 +162,10 @@ func Markdown(in Input) string {
 		// between those reads leaves the node snapshot's status out of date.
 		if row, ok := in.Quality[n.ID]; ok && strings.TrimSpace(row.Status) != "" {
 			v.Status = row.Status
+		}
+		if db.IsARTEXDefect(v.Status, v.VulnClass) {
+			defects++
+			continue
 		}
 		if db.FindingStatusInvalidatesGoal(v.Status) {
 			excluded++
@@ -176,6 +178,9 @@ func Markdown(in Input) string {
 	// summary
 	fmt.Fprintf(&b, "## Summary\n\n")
 	fmt.Fprintf(&b, "- Confirmed findings: **%d**\n", len(fs))
+	if defects > 0 {
+		fmt.Fprintf(&b, "- ARTEX defects excluded: %d\n", defects)
+	}
 	if excluded > 0 {
 		fmt.Fprintf(&b, "- Left out after triage (false positive, duplicate or ignored): %d\n", excluded)
 	}

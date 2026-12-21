@@ -998,6 +998,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/exploration/findings/groups", perm.Authenticated, s.findingGroups)
 	s.handle(mux, "GET /api/exploration/findings/asset-tree", perm.Authenticated, s.findingAssetTree)
 	s.handle(mux, "GET /api/exploration/findings/stats", perm.Authenticated, s.findingStats)
+	s.handle(mux, "GET /api/exploration/findings/dashboard", perm.Authenticated, s.dashboardFindings)
 	s.handle(mux, "GET /api/exploration/findings/export", perm.Authenticated, s.findingsExport)
 	s.registerFindingTraffic(mux)
 	s.handle(mux, "GET /api/exploration/findings/{id}", perm.Authenticated, s.getFinding)
@@ -2698,9 +2699,8 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	taskParam := q.Get("task")
 	if taskParam == "" {
-		// With page/limit → server-side pagination {items,total,...}; without → a bare array (for dashboard aggregation,
-		// same compat policy as the intents endpoint). Filtering/sorting is pushed down to SQL uniformly, and the bare
-		// array honours the filters too: the dashboard narrows by the active company through asset_scope.
+		// Keep the bounded bare array for older clients. The dashboard now
+		// requests exact totals and a short preview from dashboardFindings.
 		if q.Get("page") == "" && q.Get("limit") == "" {
 			fs, _ := s.m.pg.ListFindingsFiltered(findingFilterFromQuery(q), 500)
 			assets := s.resolveFindingAssets(fs)
@@ -2825,6 +2825,15 @@ func (s *Server) resolveAssetIDs(ids []int64) map[int64]*db.Asset {
 		assets[a.ID] = a
 	}
 	return assets
+}
+
+func (s *Server) dashboardFindings(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.m.pg.DashboardFindingsForCompany(r.URL.Query().Get("company"))
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, stats)
 }
 
 // findingStats serves the whole-table aggregates (stat cards + vuln-class filter)
