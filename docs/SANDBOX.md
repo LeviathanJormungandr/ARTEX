@@ -114,9 +114,14 @@ Task commands use the tools installed in the worker image. The stock worker
 includes Bash, curl, DNS utilities, Git, jq, Nmap (a TCP connect scan through
 the task proxy), Python, ffuf, nuclei with baked templates
 (`$NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates`), httpx, subfinder, katana,
-dalfox and sqlmap, at the same pinned versions as the panel. bbot, Playwright
-and the credential tools (hydra, hashcat, john, ncrack, impacket) are in the
-panel image only. The panel and worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
+dalfox and sqlmap, at the same pinned versions as the panel; Playwright with a
+baked Chromium (`$PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`, launched with
+`--no-sandbox`); offline hash crackers (hashcat, john); common utilities
+(ripgrep, wget, vim, unzip, xz-utils, whois, sqlite3, xxd, net-tools,
+iproute2, sshpass, ssh-audit); and the impacket, paramiko and scapy Python
+libraries. bbot and the online brute-forcers (hydra, ncrack) are in the panel
+image only; raw-socket scanners (arp-scan, fping, netdiscover) cannot work in
+the worker. The panel and worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
 [the worker Dockerfile](../Dockerfile.worker). The task egress policy also
 applies to any runtime dependency downloads initiated inside the worker.
 
