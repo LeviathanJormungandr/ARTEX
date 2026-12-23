@@ -142,7 +142,8 @@ RUN set -eux; \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
       nmap openssh-client perl procps tmux \
       ripgrep wget vim unzip xz-utils whois sqlite3 xxd net-tools iproute2 \
-      sshpass ssh-audit hashcat john; \
+      sshpass ssh-audit hashcat john \
+      hydra ncrack proxychains4; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
@@ -157,9 +158,10 @@ RUN set -eux; \
 # cp37-abi3 (one per platform, not per Python version), so the pinned digests
 # match on 3.12. frida-tools is an sdist built with --no-build-isolation, so
 # setuptools and wheel (not bundled in the python:3.12-slim base) are installed
-# first as the build backend.
+# first as the build backend, from a hash-pinned lock.
+COPY requirements-worker-build.lock requirements-worker-pylibs.lock /tmp/
 RUN set -eux; \
-    pip3 install --no-cache-dir setuptools==75.6.0 wheel==0.45.1; \
+    pip3 install --no-cache-dir --require-hashes -r /tmp/requirements-worker-build.lock; \
     printf '%s\n' \
       "frida==${FRIDA_VERSION} --hash=sha256:ea8acf6013d2cba0d6db73d4759fd37998790f92af86d34a3e49965d390960e9 --hash=sha256:c5b6c28f7c8139c88b4139187b5698e22daf2e551435fbad42904a366a36d326 --hash=sha256:d162e70cff5cf753ff7496e2403ba7608273ae7b7b1a34626b6aa1c2bee72444 --hash=sha256:6754641238c0179b3945069fc00dee26ca0e7a8139e5b3eee69c89eb4c7ecedc" \
       "frida-tools==${FRIDA_TOOLS_VERSION} --hash=sha256:b8c772e59502be43b76df9feccadd5d342b5ca325066dd0c2384e63fa88da921" \
@@ -177,16 +179,42 @@ RUN set -eux; \
     frida-ps --version
 
 # impacket, paramiko and scapy for agent scripting, installed into the 3.12
-# site-packages so they import under the default interpreter. These are pinned
-# by version only (not the full hash closure used for frida and bbot); tighten
-# to hashes if the project standardises on it. scapy's raw-socket send path is
-# unusable in the worker (no CAP_NET_RAW); it is here for parsing and crafting.
+# site-packages so they import under the default interpreter. Installed from a
+# fully hash-pinned closure (requirements-worker-pylibs.lock) with
+# --no-build-isolation; impacket is an sdist, so it is built with the setuptools
+# and wheel installed above. scapy's raw-socket send path is unusable in the
+# worker (no CAP_NET_RAW); it is here for parsing and crafting.
 RUN set -eux; \
-    pip3 install --no-cache-dir \
-      impacket==0.12.0 \
-      paramiko==3.5.1 \
-      scapy==2.6.1; \
+    pip3 install --no-cache-dir --no-build-isolation --require-hashes \
+      -r /tmp/requirements-worker-pylibs.lock; \
+    rm -f /tmp/requirements-worker-build.lock /tmp/requirements-worker-pylibs.lock; \
     python3 -c 'import impacket, paramiko, scapy; print("py libs ok")'
+
+# hydra and ncrack are online credential-testing tools. The worker has no
+# default route, so they can only reach a target through the task egress proxy
+# (ALL_PROXY / HTTP_PROXY, a SOCKS5 or HTTP proxy). They have no native proxy
+# option, so `via-proxy <cmd...>` wraps them with proxychains-ng: it reads the
+# proxy from ALL_PROXY and routes the tool's TCP (and, for SOCKS/HTTP, DNS)
+# through it, so the egress scope and deny rules still apply. UDP services are
+# not reachable this way. Example: via-proxy hydra -l admin -P words ssh://host.
+RUN set -eux; \
+    printf '%s\n' \
+      '#!/bin/sh' \
+      'set -eu' \
+      ': "${ALL_PROXY:?via-proxy: ALL_PROXY is not set; no task egress proxy to route through}"' \
+      'u=$ALL_PROXY; scheme=${u%%://*}; rest=${u#*://}; rest=${rest%%/*}; host=${rest%:*}; port=${rest##*:}' \
+      'case "$scheme" in' \
+      '  socks5|socks5h) ptype=socks5; dns=proxy_dns ;;' \
+      '  socks4|socks4a) ptype=socks4; dns= ;;' \
+      '  http|https) ptype=http; dns=proxy_dns ;;' \
+      '  *) echo "via-proxy: unsupported proxy scheme: $scheme" >&2; exit 2 ;;' \
+      'esac' \
+      'conf=$(mktemp)' \
+      'printf "strict_chain\n%s\nremote_dns_subnet 224\n[ProxyList]\n%s %s %s\n" "$dns" "$ptype" "$host" "$port" > "$conf"' \
+      'exec proxychains4 -q -f "$conf" "$@"' \
+      > /usr/local/bin/via-proxy; \
+    chmod 0755 /usr/local/bin/via-proxy; \
+    command -v proxychains4 hydra ncrack
 
 # artex-runner sets PYTHONPYCACHEPREFIX to this directory so Python never reads
 # a __pycache__ shipped inside /workspace. Prebuilding the system modules here
