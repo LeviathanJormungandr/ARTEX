@@ -43,7 +43,7 @@ import { isSecurityFinding } from "@/lib/finding-report";
 import { formatBytes, formatShortDateTime, formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import { queryKeys } from "@/lib/query/keys";
-import { scopeAddTarget } from "@/lib/scope-approval";
+import { formatScopeAge, scopeAddTarget, scopeAgeMs, scopeApprovalTarget } from "@/lib/scope-approval";
 import { taskAssetTypeLabel } from "@/lib/task-assets";
 import {
   egressEntryKey,
@@ -304,6 +304,25 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       await loadScope();
     } catch (e) {
       dispatch({ type: "request/failed", key: "scope", error: e instanceof Error ? e.message : t("Failed to add") });
+    } finally {
+      dispatch({ type: "request/finished", key: "scope" });
+    }
+  };
+
+  // Approving a denied entry reverses the decline (the server clears denied_at).
+  const approveDeniedScope = async (row: TaskScopeRow) => {
+    const target = scopeApprovalTarget(row);
+    if (!target) return;
+    dispatch({ type: "request/started", key: "scope" });
+    try {
+      await api.addTaskScope(taskId, target.kind, target.value);
+      await loadScope();
+    } catch (e) {
+      dispatch({
+        type: "request/failed",
+        key: "scope",
+        error: e instanceof Error ? e.message : t("Failed to approve scope."),
+      });
     } finally {
       dispatch({ type: "request/finished", key: "scope" });
     }
@@ -1140,6 +1159,27 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{scopeValue(row)}</span>
                   <span className="text-muted-foreground shrink-0 text-xs">{SCOPE_SOURCE_LABELS[row.source]}</span>
+                  {row.denied_at && (
+                    <span
+                      className="shrink-0 rounded bg-red-500/10 px-1.5 py-0.5 text-red-600 text-xs dark:text-red-400"
+                      title={formatShortDateTime(row.denied_at, { year: true })}
+                    >
+                      {formatScopeAge(scopeAgeMs(row.denied_at, Date.now()) ?? 0) === "now"
+                        ? t("Denied just now")
+                        : t("Denied {age} ago", { age: formatScopeAge(scopeAgeMs(row.denied_at, Date.now()) ?? 0) })}
+                    </span>
+                  )}
+                  {row.denied_at && row.task_id.toString() === taskId && scopeApprovalTarget(row) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 shrink-0 px-1.5 text-xs"
+                      disabled={scopeBusy}
+                      onClick={() => void approveDeniedScope(row)}
+                    >
+                      {t("Approve")}
+                    </Button>
+                  )}
                   {row.task_id.toString() === taskId ? (
                     <Button
                       size="sm"

@@ -1,4 +1,11 @@
-import { pendingScopeApprovals, scopeAddTarget, scopeApprovalTarget } from "@/lib/scope-approval";
+import {
+  formatScopeAge,
+  pendingScopeApprovals,
+  SCOPE_STALE_MS,
+  scopeAddTarget,
+  scopeAgeMs,
+  scopeApprovalTarget,
+} from "@/lib/scope-approval";
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -680,4 +687,52 @@ test("an equivalent mapped IPv6 spelling is one cidr host", () => {
     kind: "cidr",
     value: "::ffff:192.0.2.1/128",
   });
+});
+
+test("denied rows are not pending", () => {
+  const pending = pendingScopeApprovals(
+    [
+      row({ id: 1, kind: "subdomain", domain: "declined.test", denied_at: "2026-12-23T01:00:00Z" }),
+      row({ id: 2, kind: "subdomain", domain: "waiting.test" }),
+    ],
+    "7",
+  );
+  assert.deepEqual(
+    pending.map((p) => p.value),
+    ["waiting.test"],
+  );
+});
+
+test("collapsed duplicates wait from the earliest ask and keep the first reason", () => {
+  const pending = pendingScopeApprovals(
+    [
+      row({ id: 1, kind: "subdomain", domain: "api.test", created_at: "2026-12-23T02:00:00Z" }),
+      row({
+        id: 2,
+        task_id: 3,
+        kind: "subdomain",
+        domain: "api.test",
+        created_at: "2026-12-23T01:00:00Z",
+        reason: "why",
+      }),
+    ],
+    "7",
+  );
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].createdAt, "2026-12-23T01:00:00Z");
+  assert.equal(pending[0].reason, "why");
+  assert.equal(pending[0].inherited, false);
+});
+
+test("scope age formatting and staleness", () => {
+  const now = Date.parse("2026-12-23T03:00:00Z");
+  assert.equal(scopeAgeMs("", now), null);
+  assert.equal(scopeAgeMs("not a date", now), null);
+  assert.equal(scopeAgeMs("2026-12-23T04:00:00Z", now), 0);
+  assert.equal(formatScopeAge(scopeAgeMs("2026-12-23T02:59:30Z", now)), "now");
+  assert.equal(formatScopeAge(scopeAgeMs("2026-12-23T02:56:00Z", now)), "4m");
+  assert.equal(formatScopeAge(scopeAgeMs("2026-12-23T01:00:00Z", now)), "2h");
+  assert.equal(formatScopeAge(scopeAgeMs("2026-12-20T03:00:00Z", now)), "3d");
+  assert.ok(scopeAgeMs("2026-12-23T02:30:00Z", now) >= SCOPE_STALE_MS);
+  assert.ok(scopeAgeMs("2026-12-23T02:31:00Z", now) < SCOPE_STALE_MS);
 });

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/sandbox"
@@ -275,5 +276,39 @@ func TestNetworkAccessNeverDeniedAndIDN(t *testing.T) {
 		if err != nil || result.IsError || !strings.Contains(result.Flatten(), `"host":"xn--bcher-kva.invalid"`) {
 			t.Fatalf("%s: %v %s", host, err, result.Flatten())
 		}
+	}
+}
+
+// deniedScopeStore reports every request as one an operator already declined.
+type deniedScopeStore struct{ calls int }
+
+func (s *deniedScopeStore) AddAgentScope(id int64, kind, value, reason, source string) (db.TaskScope, error) {
+	s.calls++
+	at := time.Now()
+	return db.TaskScope{TaskID: id, Kind: kind, Domain: value, Reason: reason, Source: source, DeniedAt: &at}, nil
+}
+
+func TestNetworkAccessReportsOperatorDecline(t *testing.T) {
+	previous := CurrentSandboxExecutor()
+	SetSandboxExecutor(&SandboxExecutor{Mode: sandbox.ModeRequired})
+	t.Cleanup(func() { SetSandboxExecutor(previous) })
+	approved := []string{}
+	ctx := WithSandboxRunInfo(t.Context(), SandboxRunInfo{TaskID: "7", NetworkAccessRules: func(context.Context) ([]db.AssetInterceptRule, error) { return nil, nil }, RefreshScope: func(context.Context) ([]string, []string, error) {
+		return approved, nil, nil
+	}})
+	store := &deniedScopeStore{}
+	input := []byte(`{"host":"declined.invalid","reason":"operator task"}`)
+	result, err := declareNetworkAccess(ctx, 7, store, input)
+	if err != nil || result.IsError || !strings.Contains(result.Flatten(), `"status":"denied"`) || !strings.Contains(result.Flatten(), "declined this request") {
+		t.Fatalf("declined request: %v %s", err, result.Flatten())
+	}
+	// Approved scope that covers the host still wins: a decline is not a block rule.
+	approved = []string{"declined.invalid"}
+	result, err = declareNetworkAccess(ctx, 7, store, input)
+	if err != nil || result.IsError || !strings.Contains(result.Flatten(), `"status":"in_scope"`) {
+		t.Fatalf("covered host: %v %s", err, result.Flatten())
+	}
+	if store.calls != 1 {
+		t.Fatalf("store calls = %d, want 1 (in_scope never records)", store.calls)
 	}
 }

@@ -3001,5 +3001,17 @@
   "Traffic IDs": "Trafik kimlikleri",
   "Fact IDs": "Olgu kimlikleri",
   "View the full value in Raw.": "Değerin tamamını ham görünümde inceleyin.",
-  "PoE L{level}": "PoE düzeyi {level}"
+  "PoE L{level}": "PoE düzeyi {level}",
+  "Already approved, denied or no longer pending.": "Zaten onaylandı, reddedildi veya artık beklemede değil.",
+  "Request denied for this task.": "Bu görev için istek reddedildi.",
+  "Failed to deny scope.": "Kapsam reddedilemedi.",
+  "Oldest waiting: {age}.": "En uzun bekleyen: {age}.",
+  "Agent's reason: {reason}": "Ajanın gerekçesi: {reason}",
+  "Requested {time}": "İstenme zamanı {time}",
+  "waiting {age}": "{age} bekliyor",
+  "now": "şimdi",
+  "Deny {value}": "{value} reddet",
+  "Decline this request for this task. Not a block rule: approved scope that already covers this host still applies. Use an intercept block rule to block it.": "Bu görev için bu isteği reddeder. Engelleme kuralı değildir: bu ana bilgisayarı zaten kapsayan onaylı kapsam geçerli olmaya devam eder. Engellemek için bir yakalama engelleme kuralı kullanın.",
+  "Denied {age} ago": "{age} önce reddedildi",
+  "Denied just now": "Az önce reddedildi"
 }

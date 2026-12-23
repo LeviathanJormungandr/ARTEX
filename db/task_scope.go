@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // TaskScope is one row of a task's test scope — coverage scope, not enforced: it is
@@ -34,6 +35,12 @@ type TaskScope struct {
 	Reason             string `json:"reason,omitempty"`
 	Expanded           bool   `json:"expanded,omitempty"`
 	ApprovedByOperator bool   `json:"approved_by_operator"`
+	// CreatedAt is when the row was first written: for an agent request, when the
+	// agent first asked (repeat requests keep the original row).
+	CreatedAt time.Time `json:"created_at"`
+	// DeniedAt is set when an operator declined the request (DenyTaskScope). A
+	// denied row grants nothing and is not declared scope; approval clears it.
+	DeniedAt *time.Time `json:"denied_at,omitempty"`
 }
 
 // stripHostPort drops a trailing :port from a host:port / ip:port / [ipv6]:port
@@ -117,8 +124,9 @@ ON CONFLICT DO NOTHING`
 INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, expanded, approved_by_operator)
 VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),false,true)
 ON CONFLICT (task_id, kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(company_id,0), COALESCE(value,''))
-DO UPDATE SET approved_by_operator = TRUE, source = 'manual', expanded = FALSE
-WHERE NOT task_scope.approved_by_operator OR task_scope.source <> 'manual' OR task_scope.expanded`
+DO UPDATE SET approved_by_operator = TRUE, source = 'manual', expanded = FALSE, denied_at = NULL
+WHERE NOT task_scope.approved_by_operator OR task_scope.source <> 'manual' OR task_scope.expanded
+   OR task_scope.denied_at IS NOT NULL`
 		} else {
 			query = `
 INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, expanded, approved_by_operator)
@@ -128,7 +136,8 @@ DO UPDATE SET
 	approved_by_operator = TRUE,
 	source = CASE WHEN task_scope.source IN ('manual', 'auto') THEN task_scope.source ELSE 'turbo' END,
 	expanded = FALSE
-WHERE NOT task_scope.approved_by_operator OR task_scope.expanded`
+WHERE (NOT task_scope.approved_by_operator OR task_scope.expanded)
+  AND task_scope.denied_at IS NULL`
 		}
 	}
 	var (
@@ -259,11 +268,19 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 }
 
 func (s *AssetStore) lookupTaskScope(ts TaskScope, forUpdate bool) (found bool, source string, approved, expanded bool, err error) {
+	found, source, approved, expanded, _, err = s.lookupTaskScopeState(ts, forUpdate)
+	return found, source, approved, expanded, err
+}
+
+// lookupTaskScopeState is lookupTaskScope plus when an operator denied the row
+// (nil when it is not denied).
+func (s *AssetStore) lookupTaskScopeState(ts TaskScope, forUpdate bool) (found bool, source string, approved, expanded bool, deniedAt *time.Time, err error) {
 	var companyID int64
 	if ts.CompanyID != nil {
 		companyID = *ts.CompanyID
 	}
-	q := `SELECT source, approved_by_operator, COALESCE(expanded, false)
+	var denied sql.NullTime
+	q := `SELECT source, approved_by_operator, COALESCE(expanded, false), denied_at
 FROM task_scope
 WHERE task_id=$1
   AND kind=$2
@@ -274,32 +291,28 @@ WHERE task_id=$1
 	if forUpdate && s.tx != nil {
 		q += ` FOR UPDATE`
 	}
-	err = s.scopeQuerier().QueryRow(q, ts.TaskID, ts.Kind, ts.Domain, ts.Net, companyID, ts.Value).Scan(&source, &approved, &expanded)
+	err = s.scopeQuerier().QueryRow(q, ts.TaskID, ts.Kind, ts.Domain, ts.Net, companyID, ts.Value).Scan(&source, &approved, &expanded, &denied)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, "", false, false, nil
+		return false, "", false, false, nil, nil
 	}
 	if err != nil {
-		return false, "", false, false, err
+		return false, "", false, false, nil, err
 	}
-	return true, source, approved, expanded, nil
+	if denied.Valid {
+		d := denied.Time
+		deniedAt = &d
+	}
+	return true, source, approved, expanded, deniedAt, nil
 }
 
-func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source string, approvedByOperator, allowTurbo bool) (TaskScope, error) {
-	if source == "" {
-		source = "agent"
-	}
-	ts := TaskScope{TaskID: taskID, Kind: kind, Source: source, Reason: reason, ApprovedByOperator: approvedByOperator}
-	if taskID <= 0 {
-		return ts, fmt.Errorf("task_id is required")
-	}
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ts, fmt.Errorf("value must not be empty")
-	}
+// parseTaskScopeTarget fills ts's payload (CompanyID, Domain, Net or Value) and
+// canonical Kind from a (kind, value) pair, the same way for every writer, so a
+// lookup by (kind, value) lands on the row an insert would have written.
+func (s *AssetStore) parseTaskScopeTarget(ts *TaskScope, kind, value string) error {
 	switch kind {
 	case "company":
 		if s.company == nil {
-			return ts, fmt.Errorf("company store is not enabled")
+			return fmt.Errorf("company store is not enabled")
 		}
 		var comp *Company
 		var err error
@@ -309,10 +322,10 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 			comp, err = s.company.GetCompanyByName(value)
 		}
 		if err != nil {
-			return ts, err
+			return err
 		}
 		if comp == nil {
-			return ts, fmt.Errorf("company does not exist: %s (confirm with list_companies first, or create the company)", value)
+			return fmt.Errorf("company does not exist: %s (confirm with list_companies first, or create the company)", value)
 		}
 		ts.CompanyID = &comp.ID
 	case "root_domain":
@@ -322,13 +335,13 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 			root = d
 		}
 		if root == "" {
-			return ts, fmt.Errorf("invalid root domain: %s", value)
+			return fmt.Errorf("invalid root domain: %s", value)
 		}
 		ts.Domain = root
 	case "subdomain":
 		d := DomainKey(stripHostPort(value))
 		if d == "" {
-			return ts, fmt.Errorf("invalid subdomain: %s", value)
+			return fmt.Errorf("invalid subdomain: %s", value)
 		}
 		ts.Domain = d
 	case "ip", "cidr":
@@ -337,11 +350,11 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 			v = ipToHostCIDR(stripHostPort(v))
 		}
 		if v == "" {
-			return ts, fmt.Errorf("invalid ip/cidr: %s", value)
+			return fmt.Errorf("invalid ip/cidr: %s", value)
 		}
 		_, ipnet, err := net.ParseCIDR(v)
 		if err != nil {
-			return ts, fmt.Errorf("invalid ip/cidr: %s", value)
+			return fmt.Errorf("invalid ip/cidr: %s", value)
 		}
 		// Store the network, not the value as typed: the cidr cast rejects
 		// host bits right of the mask (192.168.1.10/24), as company scope
@@ -359,17 +372,35 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 	case "icp", "keyword":
 		parsed, err := ParseScopeInput(ScopeInput{Kind: kind, Value: value})
 		if err != nil {
-			return ts, err
+			return err
 		}
 		ts.Value = parsed.Value
 	case "app":
 		pkg, err := NormalizeAndroidPackage(value)
 		if err != nil {
-			return ts, err
+			return err
 		}
 		ts.Value = pkg
 	default:
-		return ts, fmt.Errorf("unsupported kind: %s (company/root_domain/subdomain/ip/cidr/icp/keyword/app)", kind)
+		return fmt.Errorf("unsupported kind: %s (company/root_domain/subdomain/ip/cidr/icp/keyword/app)", kind)
+	}
+	return nil
+}
+
+func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source string, approvedByOperator, allowTurbo bool) (TaskScope, error) {
+	if source == "" {
+		source = "agent"
+	}
+	ts := TaskScope{TaskID: taskID, Kind: kind, Source: source, Reason: reason, ApprovedByOperator: approvedByOperator}
+	if taskID <= 0 {
+		return ts, fmt.Errorf("task_id is required")
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ts, fmt.Errorf("value must not be empty")
+	}
+	if err := s.parseTaskScopeTarget(&ts, kind, value); err != nil {
+		return ts, err
 	}
 	operatorApproved := approvedByOperator
 	turboPromoted := false
@@ -425,8 +456,18 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 		// do not refresh/expand an already-approved grant when the agent repeats it.
 		shouldSnapshotCompany = !found || !existingApproved
 	}
-	if err := s.upsertTaskScope(ts); err != nil {
+	inserted, err := s.upsertTaskScopeResult(ts)
+	if err != nil {
 		return ts, err
+	}
+	if !inserted && !ts.ApprovedByOperator {
+		// The entry already exists: report an operator decline so a repeat
+		// agent request learns it was denied instead of reading as pending.
+		if found, _, _, _, denied, err := s.lookupTaskScopeState(ts, false); err != nil {
+			return ts, err
+		} else if found {
+			ts.DeniedAt = denied
+		}
 	}
 	if turboPromoted {
 		if found, persistedSrc, persistedApproved, persistedExpanded, err := s.lookupTaskScope(ts, false); err != nil {
@@ -463,7 +504,7 @@ func (s *AssetStore) isScopeExpansion(taskID int64, candidate TaskScope) (bool, 
 	}
 	var declared []TaskScope
 	for _, r := range existing {
-		if r.Source != "auto" {
+		if r.Source != "auto" && r.DeniedAt == nil {
 			declared = append(declared, r)
 		}
 	}
@@ -529,6 +570,57 @@ func scopeRowCovers(existing, cand TaskScope) bool {
 // Returns whether a row was actually deleted. Deleting a company grant also
 // drops its materialized task_scope_egress entries: leaving them would keep the
 // task's egress proxy open after the operator revoked the company.
+// ErrScopeNotPending reports that a deny matched a row an operator already
+// approved or denied.
+var ErrScopeNotPending = errors.New("scope entry is already approved or denied")
+
+// DenyTaskScope records an operator's decline of the unapproved scope entry
+// (kind, value) on a task. The row stays, so a repeat agent request reports
+// denied instead of creating a new pending row. It returns the number of rows
+// denied; 0 with a nil error means no row matches, and ErrScopeNotPending means
+// the entry exists but is no longer pending. Approving the entry clears it.
+func (s *AssetStore) DenyTaskScope(taskID int64, kind, value string) (int64, error) {
+	if taskID <= 0 {
+		return 0, fmt.Errorf("task_id is required")
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, fmt.Errorf("value must not be empty")
+	}
+	ts := TaskScope{TaskID: taskID, Kind: kind}
+	if err := s.parseTaskScopeTarget(&ts, kind, value); err != nil {
+		return 0, err
+	}
+	var companyID int64
+	if ts.CompanyID != nil {
+		companyID = *ts.CompanyID
+	}
+	res, err := s.execer().Exec(`UPDATE task_scope SET denied_at = now()
+WHERE task_id=$1
+  AND kind=$2
+  AND COALESCE(domain,'')=$3
+  AND COALESCE(net::text,'')=COALESCE(NULLIF($4,'')::cidr::text,'')
+  AND COALESCE(company_id,0)=$5
+  AND COALESCE(value,'')=$6
+  AND NOT approved_by_operator
+  AND denied_at IS NULL`, taskID, ts.Kind, ts.Domain, ts.Net, companyID, ts.Value)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n > 0 {
+		return n, err
+	}
+	found, _, _, _, _, err := s.lookupTaskScopeState(ts, false)
+	if err != nil {
+		return 0, err
+	}
+	if found {
+		return 0, ErrScopeNotPending
+	}
+	return 0, nil
+}
+
 func (s *AssetStore) DeleteTaskScope(taskID, scopeID int64) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -561,7 +653,7 @@ func (s *AssetStore) ListTaskScope(taskID int64) ([]TaskScope, error) {
 	rows, err := s.db.Query(`
 SELECT ts.id, ts.kind, COALESCE(ts.company_id,0), COALESCE(c.name,''), COALESCE(ts.domain,''),
        COALESCE(ts.net::text,''), COALESCE(ts.value,''), ts.source, COALESCE(ts.reason,''), COALESCE(ts.expanded,false),
-       COALESCE(ts.approved_by_operator,false)
+       COALESCE(ts.approved_by_operator,false), ts.created_at, ts.denied_at
 FROM task_scope ts
 LEFT JOIN companies c ON c.id=ts.company_id
 WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
@@ -573,8 +665,13 @@ WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
 	for rows.Next() {
 		var t TaskScope
 		var cid int64
-		if err := rows.Scan(&t.ID, &t.Kind, &cid, &t.CompanyName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.Reason, &t.Expanded, &t.ApprovedByOperator); err != nil {
+		var denied sql.NullTime
+		if err := rows.Scan(&t.ID, &t.Kind, &cid, &t.CompanyName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.Reason, &t.Expanded, &t.ApprovedByOperator, &t.CreatedAt, &denied); err != nil {
 			return nil, err
+		}
+		if denied.Valid {
+			d := denied.Time
+			t.DeniedAt = &d
 		}
 		t.TaskID = taskID
 		if cid > 0 {
@@ -642,14 +739,14 @@ func (s *AssetStore) CoverageEnabled(taskID int64) (bool, error) {
 // declared ip/cidr. A declared company, icp or keyword row is not a root here. Auto
 // rows come from target-derived content (insert_assets, intent asset_ids), so
 // anything else stays out of the coverage denominator and list_untested_assets.
-const declaredScopeFilter = `(ts.source <> 'auto' OR EXISTS (
+const declaredScopeFilter = `(ts.denied_at IS NULL AND (ts.source <> 'auto' OR EXISTS (
     SELECT 1 FROM task_scope d
-    WHERE d.task_id = ts.task_id AND d.source <> 'auto' AND (
+    WHERE d.task_id = ts.task_id AND d.source <> 'auto' AND d.denied_at IS NULL AND (
          (d.kind IN ('root_domain','subdomain') AND ts.domain IS NOT NULL
           AND (ts.domain = d.domain OR right(ts.domain, length(d.domain)+1) = '.' || d.domain))
       OR (d.kind IN ('ip','cidr') AND ts.net IS NOT NULL AND ts.net <<= d.net)
     )
-  ))`
+  )))`
 
 // task_scope→assets match predicate, reused by the count / by-type / untested queries. $1=taskID.
 const covTargetCTE = `
@@ -679,7 +776,7 @@ tested AS (
 // task_scope + assets; expID indexes the fact anchors. Reference figure only.
 func (s *AssetStore) TaskCoverage(taskID, expID int64) (*Coverage, error) {
 	cov := &Coverage{ByType: []CoverageByType{}}
-	_ = s.db.QueryRow(`SELECT count(*) FROM task_scope WHERE task_id=$1`, taskID).Scan(&cov.ScopeRows)
+	_ = s.db.QueryRow(`SELECT count(*) FROM task_scope WHERE task_id=$1 AND denied_at IS NULL`, taskID).Scan(&cov.ScopeRows)
 	rows, err := s.db.Query(`WITH `+covTargetCTE+`
 SELECT t.type, count(*) AS total,
        count(*) FILTER (WHERE t.id IN (SELECT asset_id FROM tested)) AS tested
@@ -1084,7 +1181,7 @@ func (s *AssetStore) AppInDeclaredScope(taskID int64, pkg string) (bool, error) 
 	var ok bool
 	err = s.db.QueryRow(`SELECT EXISTS (
   SELECT 1 FROM task_scope
-  WHERE task_id=$1 AND kind='app' AND source <> 'auto' AND value=$2
+  WHERE task_id=$1 AND kind='app' AND source <> 'auto' AND denied_at IS NULL AND value=$2
 )`, taskID, p).Scan(&ok)
 	return ok, err
 }
@@ -1104,7 +1201,7 @@ func (s *AssetStore) HostInDeclaredScope(taskID int64, host string) (bool, error
 	if addr, err := netip.ParseAddr(h); err == nil {
 		addr = addr.Unmap()
 		rows, err := s.db.Query(`SELECT COALESCE(net::text,'') FROM task_scope
-WHERE task_id=$1 AND source <> 'auto' AND kind IN ('ip','cidr')`, taskID)
+WHERE task_id=$1 AND source <> 'auto' AND denied_at IS NULL AND kind IN ('ip','cidr')`, taskID)
 		if err != nil {
 			return false, err
 		}
@@ -1125,7 +1222,7 @@ WHERE task_id=$1 AND source <> 'auto' AND kind IN ('ip','cidr')`, taskID)
 		return false, nil
 	}
 	rows, err := s.db.Query(`SELECT kind, COALESCE(domain,'') FROM task_scope
-WHERE task_id=$1 AND source <> 'auto' AND kind IN ('root_domain','subdomain')`, taskID)
+WHERE task_id=$1 AND source <> 'auto' AND denied_at IS NULL AND kind IN ('root_domain','subdomain')`, taskID)
 	if err != nil {
 		return false, err
 	}

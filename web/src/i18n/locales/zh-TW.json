@@ -3001,5 +3001,17 @@
   "Traffic IDs": "流量 ID",
   "Fact IDs": "事實 ID",
   "View the full value in Raw.": "切換至原始檢視以查看完整內容。",
-  "PoE L{level}": "PoE 等級 {level}"
+  "PoE L{level}": "PoE 等級 {level}",
+  "Already approved, denied or no longer pending.": "已核准、已拒絕或不再待處理。",
+  "Request denied for this task.": "已拒絕此任務的該請求。",
+  "Failed to deny scope.": "拒絕範圍失敗。",
+  "Oldest waiting: {age}.": "最久等待：{age}。",
+  "Agent's reason: {reason}": "Agent 的理由：{reason}",
+  "Requested {time}": "請求於 {time}",
+  "waiting {age}": "已等待 {age}",
+  "now": "剛剛",
+  "Deny {value}": "拒絕 {value}",
+  "Decline this request for this task. Not a block rule: approved scope that already covers this host still applies. Use an intercept block rule to block it.": "拒絕此任務的這項請求。這不是攔截規則：已核准且涵蓋此主機的範圍仍然有效。如需攔截，請使用攔截阻斷規則。",
+  "Denied {age} ago": "{age} 前已拒絕",
+  "Denied just now": "剛剛已拒絕"
 }

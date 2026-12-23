@@ -3001,5 +3001,17 @@
   "Traffic IDs": "ID lưu lượng",
   "Fact IDs": "ID dữ kiện",
   "View the full value in Raw.": "Xem giá trị đầy đủ ở chế độ thô.",
-  "PoE L{level}": "PoE cấp {level}"
+  "PoE L{level}": "PoE cấp {level}",
+  "Already approved, denied or no longer pending.": "Đã được phê duyệt, bị từ chối hoặc không còn chờ xử lý.",
+  "Request denied for this task.": "Đã từ chối yêu cầu cho tác vụ này.",
+  "Failed to deny scope.": "Không thể từ chối phạm vi.",
+  "Oldest waiting: {age}.": "Chờ lâu nhất: {age}.",
+  "Agent's reason: {reason}": "Lý do của agent: {reason}",
+  "Requested {time}": "Yêu cầu lúc {time}",
+  "waiting {age}": "đang chờ {age}",
+  "now": "bây giờ",
+  "Deny {value}": "Từ chối {value}",
+  "Decline this request for this task. Not a block rule: approved scope that already covers this host still applies. Use an intercept block rule to block it.": "Từ chối yêu cầu này cho tác vụ này. Đây không phải quy tắc chặn: phạm vi đã phê duyệt bao gồm máy chủ này vẫn có hiệu lực. Dùng quy tắc chặn intercept để chặn.",
+  "Denied {age} ago": "Đã từ chối {age} trước",
+  "Denied just now": "Vừa từ chối"
 }

@@ -3001,5 +3001,17 @@
   "Traffic IDs": "ID lalu lintas",
   "Fact IDs": "ID fakta",
   "View the full value in Raw.": "Lihat nilai lengkap dalam tampilan mentah.",
-  "PoE L{level}": "PoE L{level}"
+  "PoE L{level}": "PoE L{level}",
+  "Already approved, denied or no longer pending.": "Sudah disetujui, ditolak, atau tidak lagi tertunda.",
+  "Request denied for this task.": "Permintaan ditolak untuk tugas ini.",
+  "Failed to deny scope.": "Gagal menolak cakupan.",
+  "Oldest waiting: {age}.": "Menunggu paling lama: {age}.",
+  "Agent's reason: {reason}": "Alasan agen: {reason}",
+  "Requested {time}": "Diminta {time}",
+  "waiting {age}": "menunggu {age}",
+  "now": "sekarang",
+  "Deny {value}": "Tolak {value}",
+  "Decline this request for this task. Not a block rule: approved scope that already covers this host still applies. Use an intercept block rule to block it.": "Tolak permintaan ini untuk tugas ini. Bukan aturan blokir: cakupan yang disetujui yang sudah mencakup host ini tetap berlaku. Gunakan aturan blokir intersepsi untuk memblokirnya.",
+  "Denied {age} ago": "Ditolak {age} lalu",
+  "Denied just now": "Baru saja ditolak"
 }

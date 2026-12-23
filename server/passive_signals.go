@@ -182,7 +182,7 @@ func extractDeclaredSignalTargets(grants []db.ScopeEgress, scopeRows []db.TaskSc
 	}
 	for _, row := range scopeRows {
 		// Never promote target-derived auto-scope rows into planner traffic scans.
-		if strings.EqualFold(strings.TrimSpace(row.Source), "auto") {
+		if row.DeniedAt != nil || strings.EqualFold(strings.TrimSpace(row.Source), "auto") {
 			continue
 		}
 		switch row.Kind {

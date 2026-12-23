@@ -196,7 +196,7 @@ ORDER BY task_id, created_at, source_task_id`, ids)
 	companies, err := queryList(d, scanIDPair, `
 SELECT task_id, company_id
 FROM task_scope
-WHERE task_id=ANY($1::bigint[]) AND kind='company' AND company_id IS NOT NULL
+WHERE task_id=ANY($1::bigint[]) AND kind='company' AND company_id IS NOT NULL AND denied_at IS NULL
 ORDER BY task_id, id`, ids)
 	if err != nil {
 		return err

@@ -8,7 +8,33 @@ export type ScopeApproval = {
   value: string;
   label: string;
   inherited: boolean;
+  // Oldest created_at across the rows collapsed under this key: the request has
+  // waited since the agent first asked. Empty when the server did not send it.
+  createdAt: string;
+  // First non-empty agent reason among those rows. Agent-written: plain text only.
+  reason: string;
 };
+
+// A pending request older than this is shown as stale in the banner.
+export const SCOPE_STALE_MS = 30 * 60 * 1000;
+
+// scopeAgeMs is how long a pending request has waited, or null without a valid time.
+export function scopeAgeMs(createdAt: string, now: number): number | null {
+  if (!createdAt) return null;
+  const at = Date.parse(createdAt);
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, now - at);
+}
+
+// formatScopeAge renders a wait as a compact relative time: "now", "4m", "2h", "3d".
+export function formatScopeAge(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
 
 // hostMask returns the bare address of a single-host CIDR: IPv4 /32 or IPv6 /128.
 // A bare suffix check would also strip an IPv6 /32 network down to one address.
@@ -376,22 +402,35 @@ export function pendingScopeApprovals(
     const grant = enforceableGrant(entry.value);
     if (grant !== null) grants.push(grant);
   }
-  const seen = new Set<string>();
+  const seen = new Map<string, ScopeApproval>();
   const pending: ScopeApproval[] = [];
   for (const row of rows) {
-    if (row.approved_by_operator === true) continue;
+    if (row.approved_by_operator === true || row.denied_at) continue;
     const target = scopeApprovalTarget(row);
     if (!target) continue;
     const key = `${target.kind}:${target.value}`;
-    if (approved.has(key) || scopeGrantCovers(grants, row) || seen.has(key)) continue;
-    seen.add(key);
-    pending.push({
+    if (approved.has(key) || scopeGrantCovers(grants, row)) continue;
+    const createdAt = row.created_at ?? "";
+    const prior = seen.get(key);
+    if (prior) {
+      // A duplicate row keeps the first row's identity; the wait runs from the earliest ask.
+      if (createdAt && (!prior.createdAt || Date.parse(createdAt) < Date.parse(prior.createdAt))) {
+        prior.createdAt = createdAt;
+      }
+      if (!prior.reason && row.reason) prior.reason = row.reason;
+      continue;
+    }
+    const entry: ScopeApproval = {
       key,
       kind: target.kind,
       value: target.value,
       label: [row.domain, row.net, row.value, row.company_name].find(Boolean) ?? target.value,
       inherited: row.task_id !== ownTaskID,
-    });
+      createdAt,
+      reason: row.reason ?? "",
+    };
+    seen.set(key, entry);
+    pending.push(entry);
   }
   return pending;
 }

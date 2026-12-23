@@ -136,3 +136,72 @@ func TestNetworkScopeReadFailureNeverExecutesWithStaleGrant(t *testing.T) {
 		t.Fatal("executed with stale grant")
 	}
 }
+
+// TestNetworkAccessOperatorDeny exercises the banner's Deny API end to end: the
+// declined request stays denied on repeat, a second deny conflicts, an unknown
+// entry is 404, and approving the host reverses the decline.
+func TestNetworkAccessOperatorDeny(t *testing.T) {
+	f := newCompanyEgressFixture(t)
+	task, err := f.m.CreateTask("network deny", "owned fixture", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid, _ := strconv.ParseInt(task.ID, 10, 64)
+	t.Cleanup(func() { _ = f.pg.DeleteTask(tid) })
+	prev := agent.CurrentSandboxExecutor()
+	agent.SetSandboxExecutor(&agent.SandboxExecutor{Mode: sandbox.ModeRequired, Runner: &stubSandboxClient{}})
+	t.Cleanup(func() { agent.SetSandboxExecutor(prev) })
+	ctx := agent.WithSandboxRunInfo(t.Context(), taskSandboxRunInfo(f.pg, t.TempDir(), task.ID))
+	ts := agent.NewToolSet(nil, "worker")
+	ts.SetTaskID(tid)
+	ts.SetAssetStore(f.as, f.pg.Companies())
+	var tool actool.CoreTool
+	for _, candidate := range ts.WorkerTools() {
+		if candidate.Name() == "network_access" {
+			tool = candidate
+		}
+	}
+	if tool == nil {
+		t.Fatal("network_access not bound to worker")
+	}
+	call := func(want string) {
+		t.Helper()
+		res, err := tool.Call(ctx, json.RawMessage(`{"host":"198.51.100.9","reason":"owned fixture"}`), nil)
+		if err != nil || res.IsError || !strings.Contains(res.Flatten(), `"status":"`+want+`"`) {
+			t.Fatalf("want %s: %v %s", want, err, res.Flatten())
+		}
+	}
+	deny := func(body string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/tasks/"+task.ID+"/scope/deny", strings.NewReader(body))
+		r.SetPathValue("id", task.ID)
+		w := httptest.NewRecorder()
+		f.s.taskScopeDeny(w, r)
+		if w.Code != want {
+			t.Fatalf("deny %s: %d %s, want %d", body, w.Code, w.Body, want)
+		}
+	}
+	call("approval_pending")
+	deny(`{"kind":"ip","value":"198.51.100.9"}`, 200)
+	call("denied")
+	call("denied")
+	deny(`{"kind":"ip","value":"198.51.100.9"}`, 409)
+	deny(`{"kind":"ip","value":"198.51.100.10"}`, 404)
+	deny(`{"kind":"bogus","value":"x"}`, 400)
+	rows, err := f.as.ListTaskScope(tid)
+	if err != nil || len(rows) != 1 || rows[0].DeniedAt == nil || rows[0].ApprovedByOperator {
+		t.Fatalf("want one denied row: %+v %v", rows, err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/tasks/"+task.ID+"/scope", strings.NewReader(`{"kind":"ip","value":"198.51.100.9","reason":"operator approval"}`))
+	r.SetPathValue("id", task.ID)
+	w := httptest.NewRecorder()
+	f.s.taskScopeAdd(w, r)
+	if w.Code != 200 {
+		t.Fatalf("approval API: %d %s", w.Code, w.Body)
+	}
+	call("in_scope")
+	rows, err = f.as.ListTaskScope(tid)
+	if err != nil || len(rows) != 1 || rows[0].DeniedAt != nil || !rows[0].ApprovedByOperator {
+		t.Fatalf("want one approved row: %+v %v", rows, err)
+	}
+}

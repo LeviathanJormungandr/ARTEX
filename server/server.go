@@ -954,6 +954,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/tasks/{id}/scope", perm.Authenticated, s.taskScopeList)
 	s.handle(mux, "POST /api/tasks/{id}/scope", perm.Authenticated, s.taskScopeAdd)
 	s.handle(mux, "DELETE /api/tasks/{id}/scope/{sid}", perm.Authenticated, s.taskScopeDelete)
+	s.handle(mux, "POST /api/tasks/{id}/scope/deny", perm.Authenticated, s.taskScopeDeny)
 	s.handle(mux, "GET /api/tasks/{id}/goals", perm.Authenticated, s.listGoals)                       // goal management: list all goals of this task
 	s.handle(mux, "POST /api/tasks/{id}/goals", perm.Authenticated, s.addGoal)                        // goal management: human-added goal (revives the task)
 	s.handle(mux, "PATCH /api/tasks/{id}/goals/{gid}", perm.Authenticated, s.editGoal)                // goal management: edit a goal (revives the task)
@@ -2398,7 +2399,7 @@ func (s *Server) seed(t *Task, text string) {
 			if taskID, err := strconv.ParseInt(t.ID, 10, 64); err == nil && taskID > 0 {
 				if rows, err := as.ListTaskScope(taskID); err == nil {
 					for _, row := range rows {
-						if row.Kind == "app" && strings.TrimSpace(row.Value) != "" {
+						if row.Kind == "app" && row.DeniedAt == nil && strings.TrimSpace(row.Value) != "" {
 							if appScopes == nil {
 								appScopes = map[string]bool{}
 							}
@@ -2681,6 +2682,45 @@ func (s *Server) taskScopeDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// taskScopeDeny records an operator's decline of an unapproved scope entry, keyed
+// on (kind, value) like taskScopeAdd. The row is kept so a repeat agent request
+// reports denied instead of creating a new pending row.
+func (s *Server) taskScopeDeny(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	as := s.m.Assets()
+	if as == nil {
+		writeErr(w, 503, "asset store not enabled")
+		return
+	}
+	var body struct {
+		Kind  string `json:"kind"`
+		Value string `json:"value"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, 400, "invalid JSON")
+		return
+	}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	n, err := as.DenyTaskScope(taskID, body.Kind, body.Value)
+	if errors.Is(err, db.ErrScopeNotPending) {
+		writeErr(w, 409, err.Error())
+		return
+	}
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if n == 0 {
+		writeErr(w, 404, "scope entry not found")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "denied": n})
 }
 
 func (s *Server) frontier(w http.ResponseWriter, r *http.Request) {

@@ -337,10 +337,10 @@ func promoteSingleHostIP(ex egressExecer, taskID int64, netStr, src string) (boo
 			    approved_by_operator = TRUE,
 			    source = CASE WHEN source IN ('manual', 'auto') THEN source ELSE 'turbo' END,
 			    expanded = FALSE
-			WHERE task_id=$1 AND net=$2::cidr AND kind IN ('ip','cidr')`, taskID, netStr)
+			WHERE task_id=$1 AND net=$2::cidr AND kind IN ('ip','cidr') AND denied_at IS NULL`, taskID, netStr)
 	} else {
 		res, err = ex.Exec(`UPDATE task_scope
-			SET kind = 'ip', approved_by_operator = TRUE, source = 'manual', expanded = FALSE
+			SET kind = 'ip', approved_by_operator = TRUE, source = 'manual', expanded = FALSE, denied_at = NULL
 			WHERE task_id=$1 AND net=$2::cidr AND kind IN ('ip','cidr')`, taskID, netStr)
 	}
 	if err != nil {
@@ -431,6 +431,7 @@ func promoteTaskScopeForTurboTx(tx *sql.Tx, taskID int64) error {
 	rows, err := tx.Query(`SELECT id, kind, COALESCE(company_id, 0), COALESCE(domain, ''), COALESCE(net::text, ''), COALESCE(value, ''), COALESCE(approved_by_operator, false)
 FROM task_scope
 WHERE task_id=$1 AND (NOT approved_by_operator OR COALESCE(expanded, false))
+  AND denied_at IS NULL -- Turbo never overrides an operator decline
 ORDER BY id FOR UPDATE`, taskID)
 	if err != nil {
 		return err

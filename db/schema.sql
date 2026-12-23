@@ -801,6 +801,8 @@ CREATE TABLE IF NOT EXISTS task_scope (
 );
 ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS expanded BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE;
+-- Operator decline of an agent scope request (migration 0042); never set with approved_by_operator.
+ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS denied_at TIMESTAMPTZ;
 -- Old database upgrade: expand task scope to match the company scope's single-textbox recognition capability.
 ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS value TEXT;
 ALTER TABLE task_scope DROP CONSTRAINT IF EXISTS task_scope_kind_check;

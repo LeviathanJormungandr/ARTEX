@@ -3001,5 +3001,17 @@
   "Traffic IDs": "ID de tráfico",
   "Fact IDs": "ID de hechos",
   "View the full value in Raw.": "Consulta el valor completo en la vista sin formato.",
-  "PoE L{level}": "PoE N{level}"
+  "PoE L{level}": "PoE N{level}",
+  "Already approved, denied or no longer pending.": "Ya aprobado, rechazado o ya no está pendiente.",
+  "Request denied for this task.": "Solicitud rechazada para esta tarea.",
+  "Failed to deny scope.": "No se pudo rechazar el alcance.",
+  "Oldest waiting: {age}.": "Espera más antigua: {age}.",
+  "Agent's reason: {reason}": "Motivo del agente: {reason}",
+  "Requested {time}": "Solicitado {time}",
+  "waiting {age}": "esperando {age}",
+  "now": "ahora",
+  "Deny {value}": "Rechazar {value}",
+  "Decline this request for this task. Not a block rule: approved scope that already covers this host still applies. Use an intercept block rule to block it.": "Rechaza esta solicitud para esta tarea. No es una regla de bloqueo: el alcance aprobado que ya cubre este host sigue aplicándose. Usa una regla de bloqueo de intercepción para bloquearlo.",
+  "Denied {age} ago": "Rechazado hace {age}",
+  "Denied just now": "Rechazado ahora mismo"
 }

@@ -426,6 +426,8 @@ export interface TaskScopeRow {
   reason?: string;
   approved_by_operator: boolean;
   expanded?: boolean; // omitted when false (json omitempty)
+  created_at?: string; // when the row was first written (an agent request keeps its first ask)
+  denied_at?: string; // set when an operator declined the request; a denied row grants nothing
 }
 
 // One operator-approved egress entry of a task: an approved unexpanded task_scope
