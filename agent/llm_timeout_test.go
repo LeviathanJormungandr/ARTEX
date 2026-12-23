@@ -729,3 +729,124 @@ func TestLLMIdleTimeoutReadCloserEOFHandling(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyLLMTransportTimeoutsSetsHTTP2HealthChecks(t *testing.T) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	ApplyLLMTransportTimeouts(tr)
+	if tr.HTTP2 == nil {
+		t.Fatal("HTTP2 config not set")
+	}
+	if tr.HTTP2.SendPingTimeout != llmHTTP2SendPingTimeout {
+		t.Errorf("SendPingTimeout = %v, want %v", tr.HTTP2.SendPingTimeout, llmHTTP2SendPingTimeout)
+	}
+	if tr.HTTP2.PingTimeout != llmHTTP2PingTimeout {
+		t.Errorf("PingTimeout = %v, want %v", tr.HTTP2.PingTimeout, llmHTTP2PingTimeout)
+	}
+	if tr.HTTP2.WriteByteTimeout != llmHTTP2WriteByteTimeout {
+		t.Errorf("WriteByteTimeout = %v, want %v", tr.HTTP2.WriteByteTimeout, llmHTTP2WriteByteTimeout)
+	}
+
+	preset := http.DefaultTransport.(*http.Transport).Clone()
+	preset.HTTP2 = &http.HTTP2Config{SendPingTimeout: time.Second, PingTimeout: 2 * time.Second, WriteByteTimeout: 3 * time.Second}
+	ApplyLLMTransportTimeouts(preset)
+	if preset.HTTP2.SendPingTimeout != time.Second || preset.HTTP2.PingTimeout != 2*time.Second || preset.HTTP2.WriteByteTimeout != 3*time.Second {
+		t.Errorf("preset HTTP2 timeouts overwritten: %+v", *preset.HTTP2)
+	}
+}
+
+// blackholeRelay forwards TCP between a client and target until frozen, then
+// silently discards traffic in both directions without closing, like an
+// upstream NAT that has dropped the connection's mapping.
+type blackholeRelay struct {
+	ln     net.Listener
+	target string
+	frozen atomic.Bool
+}
+
+func (r *blackholeRelay) serve() {
+	for {
+		c, err := r.ln.Accept()
+		if err != nil {
+			return
+		}
+		s, err := net.Dial("tcp", r.target)
+		if err != nil {
+			c.Close()
+			continue
+		}
+		go r.pipe(c, s)
+		go r.pipe(s, c)
+	}
+}
+
+func (r *blackholeRelay) pipe(dst, src net.Conn) {
+	defer dst.Close()
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 && !r.frozen.Load() {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func TestLLMTransportHTTP2DeadConnectionDetected(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	relay := &blackholeRelay{ln: ln, target: srv.Listener.Addr().String()}
+	go relay.serve()
+
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	// Short timeouts so the test runs quickly; production uses the llmHTTP2* defaults.
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: 200 * time.Millisecond, PingTimeout: 300 * time.Millisecond, WriteByteTimeout: 500 * time.Millisecond}
+	ApplyLLMTransportTimeouts(tr)
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr}
+	url := "https://" + ln.Addr().String() + "/v1/chat/completions"
+
+	resp, err := client.Post(url, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("warm-up request: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("warm-up used HTTP/%d, want HTTP/2", resp.ProtoMajor)
+	}
+
+	relay.frozen.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(strings.Repeat("x", 256*1024)))
+	start := time.Now()
+	resp, err = client.Do(req)
+	elapsed := time.Since(start)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("request over dead connection succeeded, want error")
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("dead connection not detected before the 15s test deadline: %v", err)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("dead connection detected after %v, want under 5s", elapsed)
+	}
+	t.Logf("dead connection detected after %v: %v", elapsed.Round(time.Millisecond), err)
+}

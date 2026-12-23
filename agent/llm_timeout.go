@@ -26,6 +26,15 @@ const (
 	defaultLLMDialTimeout         = 30 * time.Second
 	defaultLLMTLSHandshakeTimeout = 10 * time.Second
 	maxLLMTimeout                 = 24 * time.Hour
+
+	// HTTP/2 connection health checks. All LLM requests share one multiplexed
+	// connection, so a connection silently dropped upstream (NAT or carrier
+	// change) otherwise stalls every in-flight request until the kernel TCP
+	// retry limit, about 15 minutes. These close a dead connection within
+	// about 25-40 seconds so retries go out on a fresh one.
+	llmHTTP2SendPingTimeout  = 15 * time.Second
+	llmHTTP2PingTimeout      = 10 * time.Second
+	llmHTTP2WriteByteTimeout = 30 * time.Second
 )
 
 var (
@@ -87,8 +96,9 @@ func parseLLMTimeoutEnv(key string, fallback time.Duration) time.Duration {
 }
 
 // ApplyLLMTransportTimeouts sets bounded dial, TLS handshake, and response
-// header timeouts on an owned *http.Transport without setting a wall-clock
-// whole-request timeout that would abort healthy long-running streams.
+// header timeouts, plus HTTP/2 connection health checks, on an owned
+// *http.Transport without setting a wall-clock whole-request timeout that
+// would abort healthy long-running streams.
 func ApplyLLMTransportTimeouts(tr *http.Transport) {
 	if tr == nil {
 		return
@@ -103,6 +113,18 @@ func ApplyLLMTransportTimeouts(tr *http.Transport) {
 		tr.TLSHandshakeTimeout = defaultLLMTLSHandshakeTimeout
 	}
 	tr.ResponseHeaderTimeout = LLMResponseHeaderTimeout()
+	if tr.HTTP2 == nil {
+		tr.HTTP2 = &http.HTTP2Config{}
+	}
+	if tr.HTTP2.SendPingTimeout <= 0 {
+		tr.HTTP2.SendPingTimeout = llmHTTP2SendPingTimeout
+	}
+	if tr.HTTP2.PingTimeout <= 0 {
+		tr.HTTP2.PingTimeout = llmHTTP2PingTimeout
+	}
+	if tr.HTTP2.WriteByteTimeout <= 0 {
+		tr.HTTP2.WriteByteTimeout = llmHTTP2WriteByteTimeout
+	}
 }
 
 // llmTimeoutTransport wraps any http.RoundTripper to enforce a pre-header
