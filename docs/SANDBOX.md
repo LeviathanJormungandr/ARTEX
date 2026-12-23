@@ -118,10 +118,12 @@ dalfox and sqlmap, at the same pinned versions as the panel; Playwright with a
 baked Chromium (`$PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`, launched with
 `--no-sandbox`); offline hash crackers (hashcat, john); common utilities
 (ripgrep, wget, vim, unzip, xz-utils, whois, sqlite3, xxd, net-tools,
-iproute2, sshpass, ssh-audit); and the impacket, paramiko and scapy Python
-libraries. bbot and the online brute-forcers (hydra, ncrack) are in the panel
-image only; raw-socket scanners (arp-scan, fping, netdiscover) cannot work in
-the worker. The panel and worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
+iproute2, sshpass, ssh-audit); the impacket, paramiko and scapy Python
+libraries; and bbot (its venv; passive and Python-native modules work, and
+binary-backed modules use the scanners on PATH, but bbot's own tool-dependency
+auto-install is not baked in). The worker runs on the same pinned Python 3.12
+base as the panel. The online brute-forcers (hydra, ncrack) are in the panel image only;
+raw-socket scanners (arp-scan, fping, netdiscover) cannot work in the worker. The panel and worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
 [the worker Dockerfile](../Dockerfile.worker). The task egress policy also
 applies to any runtime dependency downloads initiated inside the worker.
 
