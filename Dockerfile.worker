@@ -49,7 +49,84 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/adb ./cmd/artex-adb \
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-android-surface ./cmd/artex-android-surface
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+# Scanner toolchain for agent commands, which run in this image in sandbox mode.
+# Keep every version, digest and commit below in sync with the tools stage of
+# Dockerfile (the Dockerfile pin test compares them); see the comment there for
+# why digests are pinned here instead of read from the release checksums file.
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
+ARG TARGETARCH
+ARG NUCLEI_VERSION=v3.11.1
+ARG NUCLEI_SHA256_AMD64=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
+ARG NUCLEI_SHA256_ARM64=8044e3d9768ba0a744b2872c1a87e813006f013da97ca9f50f7661a4203bec07
+ARG HTTPX_VERSION=v1.12.0
+ARG HTTPX_SHA256_AMD64=9d8439e8b6c9aa7d1e2314817a392e00d5178da3af5652f7475f88868f418f76
+ARG HTTPX_SHA256_ARM64=fd7b123c1dfbc3d69f19f524e4eebcd6ec06b9a6cbd56813c76f11645197331e
+ARG SUBFINDER_VERSION=v2.17.0
+ARG SUBFINDER_SHA256_AMD64=a39c3e5c7a26ef3c430915c4d6cbf7716a00f26769a75e9405aba796142eba37
+ARG SUBFINDER_SHA256_ARM64=24913d49dddc1d3a5e99a4a7580da5be980959b9415b96f52c4f7f4124392190
+ARG KATANA_VERSION=v1.8.0
+ARG KATANA_SHA256_AMD64=cb027ae99d0757061b70c07a15c7a80f62c5a535ab52c4a329f80c4b0a7309d2
+ARG KATANA_SHA256_ARM64=80e269210727a855511ffac8dfb01297b2344742acec71a35e8ba4a67a90f0f2
+ARG DALFOX_VERSION=v3.2.4
+ARG DALFOX_SHA256_AMD64=c11cfd2f8261973f0a2a2a1eba5a147ce77712a29acfa6343f9847fb8bb7eca2
+ARG DALFOX_SHA256_ARM64=fd56b0b7da2d06868cd73b504f41d21314629feffcd5bdc97718db1c9dd2fa70
+ARG SQLMAP_VERSION=1.9.9
+ARG SQLMAP_COMMIT=cceda39208b5aad478de2c3f731df4239d9881f6
+ARG NUCLEI_TEMPLATES_VERSION=v10.5.1
+ARG NUCLEI_TEMPLATES_COMMIT=79fb682760ab3d5b0e22afbb44709353cbebf023
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git unzip \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) PD_ARCH=amd64; DALFOX_ARCH=x86_64; \
+             NUCLEI_SUM="$NUCLEI_SHA256_AMD64"; HTTPX_SUM="$HTTPX_SHA256_AMD64"; \
+             SUBFINDER_SUM="$SUBFINDER_SHA256_AMD64"; KATANA_SUM="$KATANA_SHA256_AMD64"; \
+             DALFOX_SUM="$DALFOX_SHA256_AMD64" ;; \
+      arm64) PD_ARCH=arm64; DALFOX_ARCH=aarch64; \
+             NUCLEI_SUM="$NUCLEI_SHA256_ARM64"; HTTPX_SUM="$HTTPX_SHA256_ARM64"; \
+             SUBFINDER_SUM="$SUBFINDER_SHA256_ARM64"; KATANA_SUM="$KATANA_SHA256_ARM64"; \
+             DALFOX_SUM="$DALFOX_SHA256_ARM64" ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out; \
+    fetch() { base="$1"; asset="$2"; want="$3"; name="$4"; \
+      rm -rf /tmp/t; mkdir -p /tmp/t/x; \
+      curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$base/$asset" -o "/tmp/t/$asset"; \
+      if [ -z "$want" ]; then echo "no pinned digest for $asset" >&2; exit 1; fi; \
+      got="$(sha256sum "/tmp/t/$asset" | cut -d' ' -f1)"; \
+      if [ "$want" != "$got" ]; then echo "checksum mismatch for $asset: want $want got $got" >&2; exit 1; fi; \
+      case "$asset" in *.zip) unzip -q "/tmp/t/$asset" -d /tmp/t/x ;; *) tar -xzf "/tmp/t/$asset" -C /tmp/t/x ;; esac; \
+      find /tmp/t/x -type f -name "$name" -exec install -m 0755 {} /out/ \; ; \
+      [ -x "/out/$name" ] || { echo "$name not found in $asset" >&2; exit 1; }; \
+      rm -rf /tmp/t; }; \
+    gh="https://github.com"; \
+    fetch "$gh/projectdiscovery/nuclei/releases/download/$NUCLEI_VERSION" \
+      "nuclei_${NUCLEI_VERSION#v}_linux_${PD_ARCH}.zip" "$NUCLEI_SUM" nuclei; \
+    fetch "$gh/projectdiscovery/httpx/releases/download/$HTTPX_VERSION" \
+      "httpx_${HTTPX_VERSION#v}_linux_${PD_ARCH}.zip" "$HTTPX_SUM" httpx; \
+    fetch "$gh/projectdiscovery/subfinder/releases/download/$SUBFINDER_VERSION" \
+      "subfinder_${SUBFINDER_VERSION#v}_linux_${PD_ARCH}.zip" "$SUBFINDER_SUM" subfinder; \
+    fetch "$gh/projectdiscovery/katana/releases/download/$KATANA_VERSION" \
+      "katana_${KATANA_VERSION#v}_linux_${PD_ARCH}.zip" "$KATANA_SUM" katana; \
+    fetch "$gh/hahwul/dalfox/releases/download/$DALFOX_VERSION" \
+      "dalfox-${DALFOX_VERSION}-linux-${DALFOX_ARCH}-musl.tar.gz" "$DALFOX_SUM" dalfox; \
+    git clone --quiet --depth 1 --branch "$SQLMAP_VERSION" https://github.com/sqlmapproject/sqlmap /opt/sqlmap; \
+    commit="$(git -C /opt/sqlmap rev-parse HEAD)"; \
+    if [ "$commit" != "$SQLMAP_COMMIT" ]; then echo "sqlmap commit mismatch: want $SQLMAP_COMMIT got $commit" >&2; exit 1; fi; \
+    rm -rf /opt/sqlmap/.git; \
+    git clone --quiet --depth 1 --branch "$NUCLEI_TEMPLATES_VERSION" \
+      https://github.com/projectdiscovery/nuclei-templates /opt/nuclei-templates; \
+    commit="$(git -C /opt/nuclei-templates rev-parse HEAD)"; \
+    if [ "$commit" != "$NUCLEI_TEMPLATES_COMMIT" ]; then echo "nuclei-templates commit mismatch: want $NUCLEI_TEMPLATES_COMMIT got $commit" >&2; exit 1; fi; \
+    rm -rf /opt/nuclei-templates/.git
+
+# Python 3.12 base, pinned to the same digest as the panel Dockerfile. The
+# worker needs Python >= 3.12 for bbot (its locked ansible-core requires it);
+# the earlier debian:bookworm-slim base shipped Python 3.11. The image provides
+# python/python3/pip at /usr/local, ahead of any Debian python an apt dependency
+# pulls in, so the default interpreter is 3.12.
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 ARG TARGETARCH
 # Keep these version/checksum values in sync with Dockerfile.mcp-rea; the
 # Dockerfile pin test checks both images carry the same platform-tools release.
@@ -63,7 +140,10 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
-      nmap openssh-client perl python3 procps tmux; \
+      nmap openssh-client perl procps tmux \
+      ripgrep wget vim unzip xz-utils whois sqlite3 xxd net-tools iproute2 \
+      sshpass ssh-audit hashcat john \
+      hydra ncrack proxychains4; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
@@ -74,11 +154,14 @@ RUN set -eux; \
 
 # Pinned Python frida + frida-tools client for Android dynamic instrumentation.
 # Installed from a fully hash-pinned closure with --no-build-isolation so no
-# unverified package or build dependency is fetched; build-only pip/setuptools
-# packages are removed afterwards.
+# unverified package or build dependency is fetched. The frida wheels are
+# cp37-abi3 (one per platform, not per Python version), so the pinned digests
+# match on 3.12. frida-tools is an sdist built with --no-build-isolation, so
+# setuptools and wheel (not bundled in the python:3.12-slim base) are installed
+# first as the build backend, from a hash-pinned lock.
+COPY requirements-worker-build.lock requirements-worker-pylibs.lock /tmp/
 RUN set -eux; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends python3-pip python3-setuptools python3-wheel; \
+    pip3 install --no-cache-dir --require-hashes -r /tmp/requirements-worker-build.lock; \
     printf '%s\n' \
       "frida==${FRIDA_VERSION} --hash=sha256:ea8acf6013d2cba0d6db73d4759fd37998790f92af86d34a3e49965d390960e9 --hash=sha256:c5b6c28f7c8139c88b4139187b5698e22daf2e551435fbad42904a366a36d326 --hash=sha256:d162e70cff5cf753ff7496e2403ba7608273ae7b7b1a34626b6aa1c2bee72444 --hash=sha256:6754641238c0179b3945069fc00dee26ca0e7a8139e5b3eee69c89eb4c7ecedc" \
       "frida-tools==${FRIDA_TOOLS_VERSION} --hash=sha256:b8c772e59502be43b76df9feccadd5d342b5ca325066dd0c2384e63fa88da921" \
@@ -88,14 +171,50 @@ RUN set -eux; \
       "pygments==2.19.1 --hash=sha256:9ea1544ad55cecf4b8242fab6dd35a93bbce657034b0611ee383099054ab6d8c" \
       "websockets==13.1 --hash=sha256:87c6e35319b46b99e168eb98472d6c7d8634ee37750d7693656dc766395df096 --hash=sha256:308e20f22c2c77f3f39caca508e765f8725020b84aa963474e18c59accbf4c02 --hash=sha256:a9a396a6ad26130cdae92ae10c36af09d9bfe6cafe69670fd3b6da9b07b4044f" \
       > /tmp/requirements-frida.txt; \
-    pip3 install --no-cache-dir --break-system-packages --no-build-isolation --require-hashes -r /tmp/requirements-frida.txt; \
+    pip3 install --no-cache-dir --no-build-isolation --require-hashes -r /tmp/requirements-frida.txt; \
     rm -f /tmp/requirements-frida.txt; \
-    apt-get purge -y --auto-remove python3-pip python3-setuptools python3-wheel; \
-    rm -rf /var/lib/apt/lists/*; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +; \
     python3 -c 'import frida, frida_tools, sys; assert frida.__version__ == sys.argv[1], frida.__version__' "${FRIDA_VERSION}"; \
     frida --version; \
     frida-ps --version
+
+# impacket, paramiko and scapy for agent scripting, installed into the 3.12
+# site-packages so they import under the default interpreter. Installed from a
+# fully hash-pinned closure (requirements-worker-pylibs.lock) with
+# --no-build-isolation; impacket is an sdist, so it is built with the setuptools
+# and wheel installed above. scapy's raw-socket send path is unusable in the
+# worker (no CAP_NET_RAW); it is here for parsing and crafting.
+RUN set -eux; \
+    pip3 install --no-cache-dir --no-build-isolation --require-hashes \
+      -r /tmp/requirements-worker-pylibs.lock; \
+    rm -f /tmp/requirements-worker-build.lock /tmp/requirements-worker-pylibs.lock; \
+    python3 -c 'import impacket, paramiko, scapy; print("py libs ok")'
+
+# hydra and ncrack are online credential-testing tools. The worker has no
+# default route, so they can only reach a target through the task egress proxy
+# (ALL_PROXY / HTTP_PROXY, a SOCKS5 or HTTP proxy). They have no native proxy
+# option, so `via-proxy <cmd...>` wraps them with proxychains-ng: it reads the
+# proxy from ALL_PROXY and routes the tool's TCP (and, for SOCKS/HTTP, DNS)
+# through it, so the egress scope and deny rules still apply. UDP services are
+# not reachable this way. Example: via-proxy hydra -l admin -P words ssh://host.
+RUN set -eux; \
+    printf '%s\n' \
+      '#!/bin/sh' \
+      'set -eu' \
+      ': "${ALL_PROXY:?via-proxy: ALL_PROXY is not set; no task egress proxy to route through}"' \
+      'u=$ALL_PROXY; scheme=${u%%://*}; rest=${u#*://}; rest=${rest%%/*}; host=${rest%:*}; port=${rest##*:}' \
+      'case "$scheme" in' \
+      '  socks5|socks5h) ptype=socks5; dns=proxy_dns ;;' \
+      '  socks4|socks4a) ptype=socks4; dns= ;;' \
+      '  http|https) ptype=http; dns=proxy_dns ;;' \
+      '  *) echo "via-proxy: unsupported proxy scheme: $scheme" >&2; exit 2 ;;' \
+      'esac' \
+      'conf=$(mktemp)' \
+      'printf "strict_chain\n%s\nremote_dns_subnet 224\n[ProxyList]\n%s %s %s\n" "$dns" "$ptype" "$host" "$port" > "$conf"' \
+      'exec proxychains4 -q -f "$conf" "$@"' \
+      > /usr/local/bin/via-proxy; \
+    chmod 0755 /usr/local/bin/via-proxy; \
+    command -v proxychains4 hydra ncrack
 
 # artex-runner sets PYTHONPYCACHEPREFIX to this directory so Python never reads
 # a __pycache__ shipped inside /workspace. Prebuilding the system modules here
@@ -144,6 +263,103 @@ COPY --from=wrap-build /out/ffuf /usr/local/bin/ffuf
 RUN chmod 0755 /usr/local/bin/ffuf
 COPY wordlists/ /opt/wordlists/
 RUN chmod -R a+rX /opt/wordlists
+
+# Scanner toolchain and baked nuclei templates (tools stage above). Templates are
+# read from NUCLEI_TEMPLATES_DIR and never downloaded: the worker has no route out
+# except the task proxy. The build-time checks run as root; at run time HOME is
+# the worker's tmpfs, where nuclei and sqlmap write their config and output.
+COPY --from=tools /out/ /usr/local/bin/
+COPY --from=tools /opt/sqlmap /opt/sqlmap
+COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
+ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
+RUN set -eux; \
+    chmod -R a+rX /opt/sqlmap /opt/nuclei-templates; \
+    ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
+    nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
+    dalfox --version >/dev/null; sqlmap --version >/dev/null; \
+    templates="$(nuclei -tl -silent -duc | wc -l)"; \
+    echo "nuclei templates visible at build time: $templates"; \
+    test "$templates" -gt 10000; \
+    rm -rf /root/.config /root/.cache /root/.local
+
+# bbot recursive recon scanner, matching the panel Dockerfile's version and
+# locked requirements. The panel runs bbot as root with its tool deps under
+# /root; the worker runs it as uid 10001 with a read-only rootfs. bbot installs
+# its external tool binaries into its home dir, which the unprivileged executor
+# cannot be given at a stable readable path without a network fetch, so
+# --install-all-deps is not used here. The venv (bbot and its Python deps) is
+# baked read-only at /opt/bbot; the Python-native modules -- passive recursive
+# recon (crt, wayback, asn, ...), sslcert, baddns, wafw00f and the rest -- work,
+# and modules that shell out use the scanners already on the worker PATH
+# (nuclei, httpx, ffuf). Any module whose binary bbot would otherwise
+# self-install is unavailable, which the bbot-recon skill already handles by
+# recording the dependency as unavailable and continuing. bbot keys its home off
+# HOME ($HOME/.bbot). At run time HOME is the fresh tmpfs, so the wrapper seeds
+# the two caches bbot needs offline from a read-only copy baked at /opt/bbot-seed
+# (warmed at build): the tldextract public-suffix list ($HOME/.cache/
+# python-tldextract, warmed with the runtime HOME path so the cache key matches)
+# and the module preload cache ($HOME/.bbot/cache). bbot then writes its scans
+# to the writable tmpfs home.
+ARG BBOT_VERSION=3.1.0
+COPY requirements-bbot.lock /tmp/requirements-bbot.lock
+COPY requirements-bbot-meteorjson.lock /tmp/requirements-bbot-meteorjson.lock
+RUN set -eux; \
+    python3 -m venv /opt/bbot; \
+    /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot.lock; \
+    /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot-meteorjson.lock; \
+    rm -f /tmp/requirements-bbot.lock /tmp/requirements-bbot-meteorjson.lock; \
+    /opt/bbot/bin/python -c 'import bbot, sys; assert bbot.__version__ == sys.argv[1], bbot.__version__' "$BBOT_VERSION"; \
+    /opt/bbot/bin/pip uninstall -y orjson; \
+    /opt/bbot/bin/python -c 'import orjson, meteorjson; assert orjson is meteorjson, orjson.__file__'; \
+    HOME=/home/exec /opt/bbot/bin/bbot -t example.com -p subdomain-enum --dry-run -y >/dev/null 2>&1 || true; \
+    test -d /home/exec/.cache/python-tldextract; \
+    mkdir -p /opt/bbot-seed; \
+    cp -a /home/exec/.cache /opt/bbot-seed/.cache; \
+    cp -a /home/exec/.bbot/cache /opt/bbot-seed/.bbot-cache; \
+    chmod -R a+rX /opt/bbot /opt/bbot-seed; \
+    printf '%s\n' '#!/bin/sh' 'set -eu' \
+      'mkdir -p "$HOME/.cache" "$HOME/.bbot/cache"' \
+      '[ -e "$HOME/.cache/python-tldextract" ] || cp -r /opt/bbot-seed/.cache/python-tldextract "$HOME/.cache/" 2>/dev/null || true' \
+      'cp -rn /opt/bbot-seed/.bbot-cache/. "$HOME/.bbot/cache/" 2>/dev/null || true' \
+      'exec /opt/bbot/bin/bbot "$@"' > /usr/local/bin/bbot; \
+    chmod 0755 /usr/local/bin/bbot; \
+    rm -rf /home/exec/.cache /home/exec/.bbot /root/.config /root/.cache /root/.local /root/.bbot
+
+# Node 22 (pinned tarball, matching the panel Dockerfile) for the Playwright MCP
+# and CLI. Browsers are baked at /opt/ms-playwright on the read-only, executable
+# rootfs; at run time Chromium reads them from there and writes its profile to
+# the worker's tmpfs. A headless launch in the sandbox needs --no-sandbox (no
+# user namespaces or CAP_SYS_ADMIN here); the browser skill passes it.
+ARG NODE_VERSION=22.23.4
+ARG NODE_SHA256_AMD64=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
+ARG NODE_SHA256_ARM64=6287aa46b6c375d816e63ae66d024fbbfd70404825aabdfdf898a970871d2f4b
+RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) NODE_ARCH=x64; want="$NODE_SHA256_AMD64" ;; \
+      arm64) NODE_ARCH=arm64; want="$NODE_SHA256_ARM64" ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    base="https://nodejs.org/dist/v${NODE_VERSION}"; \
+    asset="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$base/$asset" -o "/tmp/$asset"; \
+    got="$(sha256sum "/tmp/$asset" | cut -d' ' -f1)"; \
+    if [ "$want" != "$got" ]; then echo "checksum mismatch for $asset: want $want got $got" >&2; exit 1; fi; \
+    tar -xJf "/tmp/$asset" -C /usr/local --strip-components=1 --no-same-owner; \
+    rm -f "/tmp/$asset"; node --version; npm --version
+
+ARG PLAYWRIGHT_MCP_VERSION=0.0.86
+ARG PLAYWRIGHT_CLI_VERSION=0.1.25
+ARG PLAYWRIGHT_VERSION=1.65.1
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN set -eux; \
+    npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}" "playwright@${PLAYWRIGHT_VERSION}"; \
+    playwright-cli --help >/dev/null; \
+    playwright install --with-deps chromium; \
+    "$(npm root -g)/@playwright/mcp/node_modules/.bin/playwright-core" install chromium; \
+    npm cache clean --force; \
+    chmod -R a+rX /opt/ms-playwright; \
+    rm -rf /var/lib/apt/lists/* /root/.npm
 
 # Panel's default skill dir, so ${SKILL_DIR} paths resolve for Bash run here.
 COPY skills/ /app/skills/

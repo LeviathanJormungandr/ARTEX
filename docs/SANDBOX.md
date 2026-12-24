@@ -111,8 +111,25 @@ ARTEX_SANDBOX=off
 ### Tool availability in required mode
 
 Task commands use the tools installed in the worker image. The stock worker
-includes Bash, curl, DNS utilities, Git, jq, Nmap, and Python. The panel and
-worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
+includes Bash, curl, DNS utilities, Git, jq, Nmap (a TCP connect scan through
+the task proxy), Python, ffuf, nuclei with baked templates
+(`$NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates`), httpx, subfinder, katana,
+dalfox and sqlmap, at the same pinned versions as the panel; Playwright with a
+baked Chromium (`$PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`, launched with
+`--no-sandbox`); offline hash crackers (hashcat, john); common utilities
+(ripgrep, wget, vim, unzip, xz-utils, whois, sqlite3, xxd, net-tools,
+iproute2, sshpass, ssh-audit); the impacket, paramiko and scapy Python
+libraries (installed from a hash-pinned lock, `requirements-worker-pylibs.lock`);
+the online brute-forcers hydra and ncrack; and bbot (its venv; passive and
+Python-native modules work, and binary-backed modules use the scanners on PATH,
+but bbot's own tool-dependency auto-install is not baked in). The worker runs on
+the same pinned Python 3.12 base as the panel. hydra and ncrack have no native
+proxy option, so the worker (which has no default route) can only reach a target
+through the task egress proxy: wrap them with `via-proxy <cmd...>`, which reads
+`ALL_PROXY` and routes the tool through the proxy with proxychains-ng (TCP, and
+DNS for SOCKS/HTTP), so the egress scope and deny rules still apply; UDP services
+are not reachable this way. Raw-socket scanners (arp-scan, fping, netdiscover)
+cannot work in the worker. The panel and worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
 [the worker Dockerfile](../Dockerfile.worker). The task egress policy also
 applies to any runtime dependency downloads initiated inside the worker.
 

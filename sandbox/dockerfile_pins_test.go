@@ -65,10 +65,11 @@ func TestDockerfileBaseImagesArePinnedByDigest(t *testing.T) {
 	}
 }
 
-// Dockerfile.worker must install the same pinned ffuf release and SHA-256
-// checksums as the main Dockerfile, verify sha256sum before extracting, and
-// place the binary on /usr/local/bin/ffuf alongside /opt/wordlists.
-func TestWorkerDockerfilePinsFfufMatchingMainDockerfile(t *testing.T) {
+// Dockerfile.worker must install the same pinned scanner releases, SHA-256
+// checksums and git commits as the main Dockerfile, verify sha256sum before
+// extracting, and place ffuf on /usr/local/bin/ffuf alongside /opt/wordlists
+// and the nuclei templates at NUCLEI_TEMPLATES_DIR.
+func TestWorkerDockerfilePinsToolsMatchingMainDockerfile(t *testing.T) {
 	parseArgs := func(path string) (string, map[string]string) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -94,7 +95,19 @@ func TestWorkerDockerfilePinsFfufMatchingMainDockerfile(t *testing.T) {
 	workerText, workerArgs := parseArgs(filepath.Join("..", "Dockerfile.worker"))
 
 	sha256Re := regexp.MustCompile(`^[0-9a-f]{64}$`)
-	for _, key := range []string{"FFUF_VERSION", "FFUF_SHA256_AMD64", "FFUF_SHA256_ARM64"} {
+	for _, key := range []string{
+		"FFUF_VERSION", "FFUF_SHA256_AMD64", "FFUF_SHA256_ARM64",
+		"NUCLEI_VERSION", "NUCLEI_SHA256_AMD64", "NUCLEI_SHA256_ARM64",
+		"HTTPX_VERSION", "HTTPX_SHA256_AMD64", "HTTPX_SHA256_ARM64",
+		"SUBFINDER_VERSION", "SUBFINDER_SHA256_AMD64", "SUBFINDER_SHA256_ARM64",
+		"KATANA_VERSION", "KATANA_SHA256_AMD64", "KATANA_SHA256_ARM64",
+		"DALFOX_VERSION", "DALFOX_SHA256_AMD64", "DALFOX_SHA256_ARM64",
+		"SQLMAP_VERSION", "SQLMAP_COMMIT",
+		"NUCLEI_TEMPLATES_VERSION", "NUCLEI_TEMPLATES_COMMIT",
+		"BBOT_VERSION",
+		"NODE_VERSION", "NODE_SHA256_AMD64", "NODE_SHA256_ARM64",
+		"PLAYWRIGHT_MCP_VERSION", "PLAYWRIGHT_CLI_VERSION", "PLAYWRIGHT_VERSION",
+	} {
 		want := mainArgs[key]
 		got := workerArgs[key]
 		if want == "" {
@@ -110,7 +123,9 @@ func TestWorkerDockerfilePinsFfufMatchingMainDockerfile(t *testing.T) {
 			t.Errorf("Dockerfile.worker %s = %q is not a 64-hex SHA-256 digest", key, got)
 		}
 	}
-	for _, needle := range []string{"sha256sum", "/usr/local/bin/ffuf", "FFUF_WORDLISTS_DIR=/opt/wordlists"} {
+	for _, needle := range []string{"sha256sum", "/usr/local/bin/ffuf", "FFUF_WORDLISTS_DIR=/opt/wordlists",
+		"NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates", "DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true",
+		"ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap"} {
 		if !strings.Contains(workerText, needle) {
 			t.Errorf("Dockerfile.worker missing expected %q", needle)
 		}
